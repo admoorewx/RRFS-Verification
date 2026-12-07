@@ -1,0 +1,27 @@
+name: rrfs_verif
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy
+  - scipy
+  - pandas
+  - pyarrow
+  - xarray
+  - netcdf4
+  - eccodes
+  - cfgrib
+  - python-eccodes
+  - metpy
+  - pint
+  - pyproj
+  - matplotlib
+  - cartopy
+  - requests
+  - s3fs
+  - boto3
+  - pyyaml
+  - tqdm
+  - tabulate
+  - shapely
+  - geopandas

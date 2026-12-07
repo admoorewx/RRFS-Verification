@@ -1,0 +1,183 @@
+"""Derived sounding parameters (deliverable 5), Laflin (2013) style.
+
+Input: data/processed/pairs/derived.parquet (one row per profile; d_<param> = model - obs, D-408/409/412).
+Sample: QC-pass RAOBs with obs_psfc_suspect == False (D-414 recommendation; D-507).
+Subsets: all, and the preconvective subset (observed MLCAPE >= 500 J/kg, Laflin 2013 / D-411).
+
+  tables/derived_stats.csv            n, mean obs / fcst, bias [95% day-block CI], median, MAE, RMSE, r,
+                                      Wilcoxon p, % under-forecast  by source/point/lead/subset/parameter
+  figures/derived/scatter_<src>-<pt>_L<lead>.png   forecast vs observed (preconv subset highlighted)
+  figures/derived/bias_vs_lead.png    bias (95% CI) vs lead for the key parameters, all vs preconv
+"""
+from __future__ import annotations
+
+import argparse
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+from an_common import (MIN_DAYS_CI, CAT, FEATURED_LEADS, GRIB_LEADS, POINT_LABEL, SOURCE_LABEL, TEXT2, load_json,
+                       parse_args_common, paths, setup_mpl, stamp)
+
+plt = setup_mpl()
+PARAMS = {  # name: (label, unit)
+    "sbcape": ("SBCAPE", "J/kg"), "mlcape": ("MLCAPE", "J/kg"), "mucape": ("MUCAPE", "J/kg"),
+    "sbcin": ("SBCIN", "J/kg"), "mlcin": ("MLCIN", "J/kg"), "mucin": ("MUCIN", "J/kg"),
+    "sb_lcl_agl_m": ("SB LCL", "m AGL"), "lr_0_3km_ckm": ("0-3 km lapse rate", "°C/km"),
+    "lr_700_500_ckm": ("700-500 hPa lapse rate", "°C/km"), "pw_mm": ("PW (sfc-300 hPa)", "mm"),
+    "shear_0_1km_ms": ("0-1 km shear", "m/s"), "shear_0_6km_ms": ("0-6 km shear", "m/s"),
+    "srh_0_1km_m2s2": ("0-1 km SRH", "m²/s²"), "srh_0_3km_m2s2": ("0-3 km SRH", "m²/s²"),
+    "fzl_agl_m": ("Freezing level", "m AGL"),
+}
+SCATTER = ["sbcape", "mlcape", "mucape", "mlcin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm", "shear_0_6km_ms",
+           "srh_0_1km_m2s2"]
+PRECONV_MLCAPE = 500.0
+
+
+def load(P, cfg):
+    d = pd.read_parquet(P["pairs"] / "derived.parquet")
+    d = d[d.source != "raob"].copy()
+    d["point"] = d.point.astype(str)
+    d.loc[(d.source == "grib3km") & d.is_nearest.astype(bool) & d.point.str.startswith("c"), "point2"] = "near1"
+    d["point2"] = d["point2"].fillna(d.point)
+    d = d[d.point2.isin(["near1", "interp", "nearest"])]
+    d["lead_h"] = d.lead_h.astype(int)
+    for p in PARAMS:
+        d[f"obs_{p}"] = d[p] - d[f"d_{p}"]
+    d["obs_mlcape"] = d["mlcape"] - d["d_mlcape"]
+    d["preconv"] = d.obs_mlcape >= cfg["pairs"]["regimes"].get("preconv_mlcape", PRECONV_MLCAPE)
+    d["day"] = pd.to_datetime(d.nominal_time, utc=True).dt.floor("D")
+    sel = d.qc_pass.astype(bool) & ~d.obs_psfc_suspect.fillna(False).astype(bool)
+    mq = d.map_quality.astype(str)
+    sel &= ~(d.source.astype(str).str.startswith("bufkit") & (mq == "poor"))     # D-011
+    d["fair_map"] = d.source.astype(str).str.startswith("bufkit") & (mq == "fair")
+    return d[sel]
+
+
+def boot_ci(e, day, B=1000, seed=3):
+    u, inv = np.unique(day, return_inverse=True)
+    if len(u) < MIN_DAYS_CI:
+        return np.nan, np.nan
+    s = np.bincount(inv, e); n = np.bincount(inv).astype(float)
+    idx = np.random.default_rng(seed).integers(0, len(u), (B, len(u)))
+    m = s[idx].sum(1) / n[idx].sum(1)
+    return tuple(np.percentile(m, [2.5, 97.5]))
+
+
+def stats_table(d):
+    rows = []
+    for (src, pt, L), g0 in d.groupby(["source", "point2", "lead_h"]):
+        subsets = [("all", g0), ("preconv", g0[g0.preconv])]
+        if src.startswith("bufkit"):          # D-011 sensitivity: without the 'fair' (10-30 km) BUFKIT sites
+            subsets += [("all_no_fair_sites", g0[~g0.fair_map]), ("preconv_no_fair_sites", g0[g0.preconv & ~g0.fair_map])]
+        for sub, g in subsets:
+            for p in PARAMS:
+                ok = np.isfinite(g[p]) & np.isfinite(g[f"obs_{p}"])
+                gg = g[ok]
+                n = len(gg)
+                if n < 5:
+                    continue
+                e = gg[f"d_{p}"].to_numpy(float)
+                lo, hi = boot_ci(e, gg.day.to_numpy())
+                try:
+                    pw = stats.wilcoxon(e).pvalue if n >= 10 and np.any(e != 0) else np.nan
+                except ValueError:
+                    pw = np.nan
+                r = np.corrcoef(gg[p], gg[f"obs_{p}"])[0, 1] if n > 2 else np.nan
+                rows.append(dict(source=src, point=pt, lead_h=L, subset=sub, param=p, n=n,
+                                 n_days=gg.day.nunique(), mean_obs=gg[f"obs_{p}"].mean(), mean_fcst=gg[p].mean(),
+                                 bias=e.mean(), ci_lo=lo, ci_hi=hi, median_err=np.median(e),
+                                 mae=np.abs(e).mean(), rmse=np.sqrt((e ** 2).mean()), r=r, p_wilcoxon=pw,
+                                 pct_under=100 * (e < 0).mean(), pct_bias_rel=100 * e.mean() /
+                                 gg[f"obs_{p}"].mean() if gg[f"obs_{p}"].mean() else np.nan))
+    return pd.DataFrame(rows)
+
+
+def scatter_fig(d, st, src, pt, L, meta, od):
+    g = d[(d.source == src) & (d.point2 == pt) & (d.lead_h == L)]
+    if len(g) < 5:
+        return None
+    fig, axs = plt.subplots(3, 3, figsize=(10.5, 10.5))
+    for ax, p in zip(axs.ravel(), SCATTER):
+        x, y = g[f"obs_{p}"], g[p]
+        ok = np.isfinite(x) & np.isfinite(y)
+        pc = g.preconv & ok
+        ax.scatter(x[ok & ~g.preconv], y[ok & ~g.preconv], s=7, color="#b5b5b5", lw=0, label="other")
+        ax.scatter(x[pc], y[pc], s=10, color=CAT[0], lw=0.3, edgecolor="white", label="preconv (obs MLCAPE≥500)")
+        lo = np.nanmin([x[ok].min(), y[ok].min()]) if ok.any() else 0
+        hi = np.nanmax([x[ok].max(), y[ok].max()]) if ok.any() else 1
+        ax.plot([lo, hi], [lo, hi], color="#555555", lw=0.8)
+        pad = 0.03 * (hi - lo if hi > lo else 1)
+        ax.set_xlim(lo - pad, hi + pad); ax.set_ylim(lo - pad, hi + pad)
+        lab, unit = PARAMS[p]
+        ax.set_title(f"{lab} ({unit})", fontsize=9)
+        txt = []
+        for sub in ("all", "preconv"):
+            r = st[(st.source == src) & (st.point == pt) & (st.lead_h == L) & (st.subset == sub) & (st.param == p)]
+            if len(r):
+                r = r.iloc[0]
+                txt.append(f"{sub}: n={r.n}, bias {r.bias:+.3g}, under {r.pct_under:.0f}%")
+        ax.text(0.02, 0.98, "\n".join(txt), transform=ax.transAxes, va="top", fontsize=6.5, color=TEXT2)
+    for ax in axs[-1]:
+        ax.set_xlabel("Observed (RAOB)")
+    for ax in axs[:, 0]:
+        ax.set_ylabel("Forecast")
+    h, l = axs[0, 0].get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.03))
+    fig.suptitle(f"Forecast vs observed derived parameters: {SOURCE_LABEL[src]} {POINT_LABEL.get(pt, pt)}, {L} h "
+                 f"(QC-pass RAOBs; 1:1 line)", x=0.01, ha="left")
+    stamp(fig, meta, y=-0.05)
+    out = od / f"scatter_{src}-{pt}_L{L:02d}.png"; fig.savefig(out); plt.close(fig)
+    return out
+
+
+def bias_lead_fig(st, meta, od):
+    keys = ["sbcape", "mlcape", "mucape", "mlcin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm", "shear_0_6km_ms",
+            "srh_0_1km_m2s2"]
+    s = st[(st.source == "grib3km") & (st.point == "interp")]
+    if s.empty:
+        return None
+    fig, axs = plt.subplots(3, 3, figsize=(11, 9), sharex=True)
+    for ax, p in zip(axs.ravel(), keys):
+        for i, sub in enumerate(("all", "preconv")):
+            r = s[(s.param == p) & (s.subset == sub)].sort_values("lead_h")
+            if r.empty:
+                continue
+            ax.errorbar(r.lead_h + (i - 0.5) * 0.8, r.bias, yerr=[r.bias - r.ci_lo, r.ci_hi - r.bias], marker="o",
+                        ms=4, capsize=2, lw=1.6, color=CAT[i], label=sub)
+        ax.axhline(0, color="#888888", lw=0.8)
+        ax.axvspan(66, 76, color="#f2a600", alpha=0.12, lw=0)
+        ax.set_title(f"{PARAMS[p][0]} bias ({PARAMS[p][1]})", fontsize=9)
+        ax.set_xticks(GRIB_LEADS); ax.tick_params(axis="x", labelsize=7)
+    for ax in axs[-1]:
+        ax.set_xlabel("Lead (h)")
+    h, l = axs[0, 0].get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.03))
+    fig.suptitle("Derived-parameter bias (model − obs) vs lead, GRIB interp; bars = 95% day-block CI; 72 h shaded",
+                 x=0.01, ha="left")
+    stamp(fig, meta, y=-0.05)
+    out = od / "bias_vs_lead.png"; fig.savefig(out); plt.close(fig)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    parse_args_common(ap)
+    a = ap.parse_args()
+    cfg, P = paths(a.pairs_dir, a.out_dir, a.work_dir, a.report_dir, a.obs_dir)
+    meta = load_json(P["work"] / "reduce_meta.json")
+    od = P["fig"] / "derived"; od.mkdir(exist_ok=True)
+    d = load(P, cfg)
+    st = stats_table(d)
+    st.to_csv(P["tab"] / "derived_stats.csv", index=False, float_format="%.4g")
+    made = []
+    for L in FEATURED_LEADS:
+        made.append(scatter_fig(d, st, "grib3km", "interp", L, meta, od))
+        made.append(scatter_fig(d, st, "bufkit_aws", "nearest", L, meta, od))
+    made.append(bias_lead_fig(st, meta, od))
+    print(f"[fig_derived] {len(st)} stats rows, {len([m for m in made if m])} figures")
+
+
+if __name__ == "__main__":
+    main()

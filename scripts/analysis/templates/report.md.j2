@@ -1,0 +1,210 @@
+# Verification of RRFS Forecast Soundings{% if preliminary %} (PRELIMINARY DRAFT){% endif %}
+
+{% if preliminary -%}
+> **PRELIMINARY: every number in this draft is computed from a partial dataset and will change.**
+> Data downloads were still running when this draft was generated ({{ generated }}). The draft covers valid dates
+> {{ first_date }} to {{ last_date }} ({{ n_dates }} valid dates with paired data) and {{ n_raob_paired }} paired RAOBs{% if inv_total %}
+> out of {{ inv_total }} launches in the UWyo inventory for the period ({{ inv_pct }}%){% endif %}.
+> Re-run `bash scripts/run_pipeline.sh` (or `python scripts/analysis/run_analysis.py` once the pairs are complete)
+> to regenerate this file. Do not quote these numbers.
+{%- endif %}
+
+*Generated automatically by `scripts/analysis/build_report.py` from `scripts/analysis/templates/report.md.j2` on
+{{ generated }}. No number in this document was typed by hand. Decisions are cited as D-NNN (logbook/DECISION_LOG.md).*
+
+## 1. Background
+
+The Rapid Refresh Forecast System (RRFS) is NOAA's 3 km convection-allowing model for 0–84 h forecasts. It has been
+criticised for producing too many and too intense thunderstorms (Hazardous Weather Testbed 2025, 2026; Potvin et
+al. 2025, as cited in the project outline). Over-active convection does not by itself mean that the RRFS
+*environment* forecasts (the temperature, moisture and wind profiles forecasters read from model soundings) are
+biased. Known biases in earlier guidance have helped forecasters: the NAM's low-level moist bias, for example, and
+the low-level dry and low-CAPE bias of the RAP in preconvective Plains environments (Laflin 2013; Wigley and
+Mosier). This study compares RRFS forecast soundings with observed radiosondes (RAOBs) across the CONUS, at lead
+times from 1 to 72 h. It follows Laflin (2013) for the sounding-to-sounding comparison and MacDonald and Nowotarski
+(2023) for the vertical-profile statistics.
+
+## 2. Data
+
+| Item | Source | Notes |
+|---|---|---|
+| Observed soundings | University of Wyoming upper-air archive, 1-s BUFR CSV via the wsgi service (https://weather.uwyo.edu/wsgi/sounding); launches found from the per-station yearly inventory (D-102) | {{ n_stations_obs }} CONUS stations with data (D-100); QC flags D-110–D-120 |
+| RRFS GRIB2 (3 km CONUS, pressure levels) | AWS Open Data `noaa-rrfs-ops-pds` (https://registry.opendata.aws/noaa-rrfs-ops/); byte-range extraction of the 4 surrounding grid points plus the bilinear point (D-300–D-310) | 37 levels 1000–100 hPa every 25 hPa; leads {{ grib_leads }} h (D-003) |
+| RRFS BUFKIT / BUFR soundings | AWS `rrfs.tHHz.bufrsnd.tar.gz` (00/06/12/18Z cycles only, D-201), decoded in-house (D-202); validated against the IEM BUFKIT archive (https://mtarchive.geol.iastate.edu) | single native-grid column per site, 65 hybrid levels, leads 0–84 h (D-205, D-208) |
+| Model change history | NWS Service Change Notices SCN 26-48 (and amendments AAA–AAD), SCN 26-89 | Analysis starts 2026-08-12 (D-001); phases and breakpoints from D-002 |
+
+Analysis period (this draft): valid dates **{{ first_date }} to {{ last_date }}**.
+
+{{ tbl_obs_hour_month }}
+
+*Table 1. Observed soundings by month and launch-hour class (all launches / QC-pass). Source:
+`outputs/analysis/tables/obs_counts_by_hour_month.csv`; station-level counts in `obs_counts_by_station.csv` and the
+map `figures/maps/map_stations_sample_size.png`.*
+
+![Station sample size]({{ fig.sample_map }})
+
+{{ tbl_pairs }}
+
+*Table 2. Paired RAOB–model profiles by source and lead (QC-pass, all hours). Source: `pair_counts_by_lead_source.csv`.*
+
+## 3. Methods
+
+* **Matching.** Every RAOB is paired with every RRFS profile valid at its UWyo nominal time (D-400; launch offset
+  D-104/D-405). Errors are **model − observation** throughout (D-412).
+* **Vertical grids.** All profiles are interpolated, without extrapolation, onto 0–16 km AGL every 100 m (following
+  MacDonald and Nowotarski 2023) and onto 24 standard pressure levels (D-401–D-404). AGL level 0 is the screen level
+  for every source (D-402). Variables: T, Td, mixing ratio, wind speed and direction (direction only where the obs
+  speed is ≥ 5 kt), u, v, and geopotential height on pressure levels.
+* **Five estimates.** For GRIB, the 4 surrounding grid points are ranked by distance from the RAOB site
+  (nearest, 2nd, 3rd, farthest), and the bilinear point is added (D-300, D-406). A best-of-4 "oracle" (the corner
+  with the smallest |error| at each level) is a lower bound only, because it uses the observation. The BUFKIT
+  point is a separate native-grid column 1–5 km away (D-203, D-208, D-309), always treated as its own estimate and
+  never merged with the GRIB corners. BUFKIT exists only for the 00/06/12/18Z cycles, so its leads at synoptic valid
+  times are multiples of 6 h (D-201). BUFKIT pairs at the three 'poor' sites (VPS, YPG, APG; > 30 km) are excluded,
+  and a sensitivity test also drops the five 'fair' sites (D-011).
+* **Statistics.** Bias, MAE and RMSE at every level. Significance at each level uses the two-sided Wilcoxon
+  signed-rank test at 95 % (MacDonald and Nowotarski 2023), computed from 81-bin signed |error| histograms in a single
+  streaming pass (D-502). Errors are correlated between stations on the same day and between levels, so the
+  Wilcoxon p-values (which assume independent samples) are complemented by a **day-block bootstrap**: whole valid
+  days are resampled with replacement ({{ n_boot }} replicates), which gives a 95 % CI for every bias and an
+  effective sample size n_eff = SD² / SE²_boot (D-501). A bias is called significant here only when **both** tests agree.
+* **Stratification** (one factor at a time; D-505): lead time, launch-hour class (00/12/18/other, D-413), month,
+  model phase and breakpoint segment by **initialisation** time (D-002, D-506), observed-sounding regime (D-006,
+  D-411), RAOB QC (pass / all / fail, D-007), and the model convective flag (D-410). Default sample: QC-pass RAOBs.
+* **Spatial.** No regions are defined (D-005). Errors are mapped per station (layer mean per sounding; D-503).
+* **Derived parameters** (D-408/409): SB/ML/MU CAPE and CIN, LCL, lapse rates, PW, shear, SRH and freezing level,
+  computed with MetPy on the common grid for obs and model alike. RAOBs flagged `obs_psfc_suspect` are excluded (D-414, D-507).
+* **f000** (BUFKIT only) is reported as an analysis-fit check, never as forecast skill (D-008).
+
+## 4. Results
+
+### 4.1 Headline findings{% if preliminary %} (preliminary){% endif %}
+
+{{ headline }}
+
+### 4.2 Vertical error profiles
+
+GRIB bilinear point, bias by lead (AGL and pressure levels):
+
+![overview agl]({{ fig.overview_agl }})
+![overview plev]({{ fig.overview_plev }})
+
+Per-variable profiles of bias, MAE, RMSE and n (all leads, for GRIB interp, GRIB nearest and BUFKIT) are in
+`outputs/analysis/figures/profiles/`. Layer summary for the featured leads:
+
+{{ tbl_layers }}
+
+*Table 3. Layer-mean error per sounding, GRIB bilinear point, QC-pass RAOBs. Cell: bias [95 % day-block CI];
+MAE; n (n_eff). `*` = significant by both Wilcoxon (p < 0.05) and bootstrap. Full table: `layer_stats.csv`.*
+
+### 4.3 Lead dependence (72 h featured)
+
+![lead]({{ fig.lead }})
+
+{{ tbl_lead72 }}
+
+### 4.4 Stratifications
+
+Bias profiles for each stratification are in `outputs/analysis/figures/strata/` (GRIB interp at 12, 24, 48 and
+72 h; BUFKIT at 24 h). The tables give the bias of selected layers at 24 h and 72 h (`*` = significant by both tests).
+
+{% for s in strata_tables %}
+#### {{ s.title }}
+
+{{ s.text }}
+
+{{ s.table }}
+
+![{{ s.key }}]({{ s.fig }})
+{% endfor %}
+
+#### Breakpoint tests (2026-10-14 and 2026-11-03)
+
+{{ breakpoint_text }}
+
+{{ tbl_breakpoints }}
+
+### 4.5 Spatial patterns
+
+Per-station bias maps (layers 0–1 km AGL, 850, 700, 500 and 250 hPa; leads 12/24/48/72 h) are in
+`outputs/analysis/figures/maps/`. {{ map_text }}
+
+![map T]({{ fig.map_t }})
+![map Td]({{ fig.map_td }})
+
+{{ tbl_map_counts }}
+
+### 4.6 The five estimates: is the nearest grid point the best representation?
+
+{{ five_text }}
+
+{{ tbl_five }}
+
+{{ tbl_pairdiff }}
+
+![pairdiff]({{ fig.pairdiff }})
+![spread]({{ fig.spread }})
+![bestrank]({{ fig.bestrank }})
+
+**BUFKIT point vs GRIB nearest (identical samples, pressure levels).** {{ bk_text }}
+
+{{ tbl_bk }}
+
+![bk]({{ fig.bk }})
+
+### 4.7 Derived parameters
+
+{{ derived_text }}
+
+{{ tbl_derived }}
+
+![scatter24]({{ fig.scatter24 }})
+![scatter72]({{ fig.scatter72 }})
+![derived lead]({{ fig.derived_lead }})
+
+### 4.8 Analysis fit (f000; not forecast skill, D-008)
+
+{{ f000_text }}
+
+## 5. Limitations
+
+* **Short record.** {{ lim_record }} One autumn cannot resolve a seasonal cycle, so month-to-month differences
+  confound season with the model phase. The month and breakpoint results are descriptive.
+* **12Z suspension and 18Z substitution.** {{ lim_12z }} 18Z launches are mostly routine replacements for the
+  suspended 12Z launches, not convective specials (D-104, D-010). Hour-class results therefore mix the time of day
+  with station selection.
+* **BUFKIT point offsets.** The BUFKIT column is the native-grid point nearest the site list location, not the
+  RAOB. {{ lim_bufkit }} It is therefore a different estimate from the GRIB nearest corner (D-203, D-309).
+* **GRIB vertical resolution.** GRIB profiles come from isobaric levels every 25 hPa (≈ 250 m near the surface,
+  ≈ 500 m+ aloft) plus the 2 m/10 m screen level. The 100 m AGL grid interpolates between them, so thin inversions
+  and moist or dry layers are smoothed in the GRIB estimate but not in the 1-s RAOB. This adds representativeness
+  error, especially in the boundary layer (D-303, D-402).
+* **f000 is not independent.** RAOBs are assimilated (D-008).
+* **Launch time and drift.** Model profiles are valid at the nominal hour, while balloons launch 30–60 min earlier
+  and drift downstream. {{ lim_drift }} The model column is fixed at the launch site (D-104, D-405).
+* **Model convective flag.** The flag is a proxy from REFC/PRATE within 20/10 km (D-410). RAOB-side convective
+  screening is limited to in-sounding proxies; there is no radar check (D-119).
+* **Multiple testing.** Hundreds of levels are tested per profile. Isolated significant levels should not be
+  interpreted; coherent layers that are significant by both tests carry the weight.
+
+## 6. Conclusions
+
+*Placeholder: to be written once the full dataset has been processed. Candidate statements are listed under 4.1
+and must be re-checked against the final numbers.*
+
+## 7. References
+
+* Bolton, D., 1980: The computation of equivalent potential temperature. *Mon. Wea. Rev.*, **108**, 1046–1053.
+* Bunkers, M. J., B. A. Klimowski, J. W. Zeitler, R. L. Thompson, and M. L. Weisman, 2000: Predicting supercell motion using a new hodograph technique. *Wea. Forecasting*, **15**, 61–79.
+* Efron, B., and R. J. Tibshirani, 1993: *An Introduction to the Bootstrap*. Chapman & Hall, 436 pp.
+* Hazardous Weather Testbed, 2025, 2026: Spring Forecasting Experiment findings (as cited in the project outline; full reference to be added).
+* Künsch, H. R., 1989: The jackknife and the bootstrap for general stationary observations. *Ann. Statist.*, **17**, 1217–1241.
+* Laflin, J. M., 2013: Verification of RAP model soundings in preconvective environments. *J. Operational Meteor.*, **1** (6), 66–70, doi:10.15191/nwajom.2013.0106.
+* MacDonald, L., and C. Nowotarski, 2023: Verification of Rapid Refresh and High-Resolution Rapid Refresh model variables in tornadic tropical cyclones. *Wea. Forecasting*, **38**, 655–675.
+* May, R. M., and Coauthors, 2022: MetPy: A meteorological Python library for data analysis and visualization. *Bull. Amer. Meteor. Soc.*, **103**, E2273–E2284.
+* NWS, 2026: Service Change Notices 26-48 (and amendments AAA–AAD) and 26-89 (references/scns/).
+* Potvin, C. K., and Coauthors, 2025: (as cited in the project outline; full reference to be added).
+* Wigley, L., and R. Mosier: Verification of sounding parameters from the RAP and RAP-based and RUC-based SFCOA products. OU/SPC Career Experience Program report.
+* Wilcoxon, F., 1945: Individual comparisons by ranking methods. *Biometrics Bull.*, **1**, 80–83.
+* Wilks, D. S., 2011: *Statistical Methods in the Atmospheric Sciences*. 3rd ed. Academic Press, 704 pp.
+* Data: University of Wyoming upper-air archive; NOAA RRFS on AWS Open Data (noaa-rrfs-ops-pds); Iowa Environmental Mesonet BUFKIT archive.

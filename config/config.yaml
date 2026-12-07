@@ -1,0 +1,139 @@
+# RRFS sounding verification: master configuration.
+# Every pipeline stage reads this file. Change values here, not in code.
+
+project_root: /mnt/g/rrfs_verif
+data_root: /mnt/g/rrfs_verif/data          # raw + processed data (not in git)
+conda_env: rrfs_verif
+
+period:
+  start: "2026-08-12T00:00:00Z"   # first RRFS cycle in AWS ops bucket is 2026-08-12 20Z (parallel feed); see logbook D-001
+  end: null                       # null = "now minus 1 day" at run time (future-proof re-runs)
+
+model_phases:                     # used only for tagging/stratification, see logbook D-002
+  - {name: parallel, start: "2026-08-11", end: "2026-10-13"}
+  - {name: prod,     start: "2026-10-14", end: null}
+breakpoints_to_test: ["2026-10-14T12:00:00Z", "2026-11-03T12:00:00Z"]
+
+stations_file: config/stations.csv
+
+obs:
+  source: uwyo_wsgi
+  url: https://weather.uwyo.edu/wsgi/sounding
+  synoptic_hours: [0, 12]
+  # special_hours is no longer used for searching: non-routine launches come from the UWyo INVENTORY page (D-102)
+  special_hours: [3, 6, 9, 15, 18, 21]
+  request_pause_s: 1.0          # minimum spacing between request starts, shared by all workers
+  raw_dir: data/raw/obs
+  processed_dir: data/processed/obs
+  fetch:
+    workers: 4                  # hard cap of 4 in code
+    timeout_s: 120
+    max_retries: 5
+    backoff_s: 10               # exponential: 10, 20, 40, ... s (capped at 300)
+    settle_days: 3              # a missing or empty slot is "confirmed" once checked more than this long after nominal time
+    inventory_max_age_h: 12     # re-fetch the inventory for the current year if it is older than this
+  qc:                           # thresholds for scripts/obs/qc.py; rationale for each is in logbook D-110..D-118
+    partial_top_hpa: 300          # partial profile if the sounding never reaches 300 hPa; gaps are checked from the surface to here
+    gap_max_m: 500                # largest allowed vertical gap in T or Td (surface to 300 hPa)
+    gap_max_wind_m: 1000          # largest allowed vertical gap in wind
+    lowres_gap_max_m: 1500        # gap limit for low-resolution (mandatory and significant level) messages (D-108)
+    low_trunc_first_valid_agl_m: 250   # first valid T, Td and wind must start below this AGL
+    sat_rh_pct: 95                # saturated if RH over water is at least this (an ice-saturation depth is also recorded, for information only)
+    sat_merge_gap_m: 100          # unsaturated breaks thinner than this do not split a saturated layer
+    sat_depth_m: 1500             # deep saturation if a contiguous saturated layer is deeper than this
+    ascent_min_agl_m: 300         # ascent anomaly checked above this AGL ...
+    ascent_top_hpa: 250           # ... and below this pressure
+    ascent_anom_ms: 3.0           # |ascent rate - sounding median| above this ...
+    ascent_anom_depth_m: 300      # ... sustained over more than this depth sets qc_ascent_anom
+    descent_depth_m: 50           # balloon descending (rate < 0) over more than this depth also sets it
+    superadiabatic_min_agl_m: 500
+    superadiabatic_top_hpa: 100
+    superadiabatic_layer_m: 200   # theta compared across layers of this depth
+    superadiabatic_theta_drop_k: 1.0   # theta decreasing by more than this over the layer (lapse rate > ~14.8 K/km)
+    spike_window: 7               # running-median window in samples (~7 s, ~35 m): only excursions of 1-3 samples count as spikes (D-115)
+    wind_jump_window: 7           # same idea for the wind vector
+    spike_k_mad: 6.0              # a spike must also exceed this many robust SDs of the residuals
+    spike_top_hpa: 100
+    temp_spike_c: 3.0
+    dwpt_spike_c: 8.0
+    dwpt_spike_top_hpa: 300       # Td is only despiked where it is meaningful (p >= 300 hPa and T > -40 C)
+    dwpt_spike_min_temp_c: -40
+    spike_min_count: 3            # flag when at least this many spike points are found
+    spike_low_agl_m: 300          # spikes below this AGL count as surface/launch problems (qc_sfc_bad), not qc_*_spike
+    wind_top_hpa: 100
+    wind_max_frac_missing: 0.2
+    wind_jump_ms: 10.0            # vector departure from the running median
+    wind_jump_min_count: 3
+    wind_const_min_agl_m: 500
+    wind_const_depth_m: 1000      # identical speed and direction over more than this depth = stuck wind
+    wind_max_ms: 120
+    sfc_elev_tol_m: 30            # first-level height vs stations.csv elevation
+    sfc_pos_tol_km: 5
+    sfc_pres_tol_hpa: 60          # surface pressure vs standard-atmosphere pressure at the station height
+    sfc_temp_range_c: [-50, 50]
+    sfc_jump_agl_m: 15            # compare the surface row with the first ~2-3 levels only (real inversions can reach 6 C per 50 m, as at INL 2026-08-12 12Z)
+    sfc_temp_jump_c: 4.0          # surface T vs any value in the lowest 15 m
+    sfc_dwpt_jump_c: 10.0         # surface Td vs any value in the lowest 15 m (humidity-sensor launch dropout)
+    launch_offset_max_min: 180    # first data row must be within 3 h of the nominal time
+
+model:
+  # lead times (h) for verification. 72 h added per user (operationally important).
+  # 48/72 h only available from 00/06/12/18Z cycles (84 h runs); hourly cycles run to 18 h.
+  leads_grib: [1, 3, 6, 12, 24, 36, 48, 72]
+  leads_bufkit: all                     # every lead 0-84 h is cheap from BUFKIT
+  bufkit_cycle_hours: [0, 6, 12, 18]    # only these cycles have bufrsnd on AWS / rrfs on IEM (D-201)
+  aws_bucket: noaa-rrfs-ops-pds
+  aws_url: https://noaa-rrfs-ops-pds.s3.amazonaws.com
+  iem_bufkit_url: https://mtarchive.geol.iastate.edu/{Y}/{m}/{d}/bufkit/{H}/rrfs/rrfs_{sid}.buf
+
+vertical:
+  agl_heights_m: {start: 0, stop: 16000, step: 100}
+  pressure_levels_hpa: [1000, 975, 950, 925, 900, 875, 850, 825, 800, 775, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300, 250, 200, 150, 100]
+
+errors:
+  convention: model_minus_obs
+  wind_dir_min_speed_kt: 5
+
+grib:                             # GRIB 4-point extraction (scripts/grib/, decisions D-3xx)
+  valid_hours: [0, 12]
+  extra_valid_times_file: config/special_valid_times.csv   # optional; column valid_time (ISO UTC). Written by OBS agent.
+  pressure_top_hpa: 100
+  pressure_bottom_hpa: 1000
+  prslev_vars: [HGT, TMP, SPFH, UGRD, VGRD]    # Td derived from SPFH (D-302)
+  halo_half_width: 20             # grid points each side (41x41 = +/-60 km), 2D and 3D (D-305)
+  halo_radii_km: [10, 20, 30, 50]
+  workers_pairs: 4                # (cycle, lead) pairs processed concurrently (D-307)
+  workers_http: 2                 # concurrent range requests per pair (4x2 = 8 max, D-307)
+  out_dir: data/processed/grib
+
+pairs:                            # pairing + errors stage (scripts/pair/, decisions D-4xx)
+  out_dir: data/processed/pairs
+  workers: 4                      # processes for the per-valid-date units (derived params are CPU heavy)
+  obs_max_interp_gap_m: {thermo: 500, wind: 1000}   # never interpolate obs across a native gap wider than this (D-403)
+  time_matched_bufkit: true       # also write source=bufkit_aws_tm (BUFKIT blended in time to the balloon's level time, D-405)
+  drop_nan_error_rows: true       # long tables keep only rows with a finite error (D-407)
+  derived:
+    enabled: true
+    ml_depth_hpa: 100
+    mu_depth_hpa: 300
+    pw_top_hpa: 300               # PW integrated surface -> 300 hPa (RAOB humidity above is unreliable; D-409)
+    td_fill_depression_c: 30      # above the last valid obs Td (cold upper levels), Td = T - this, for CAPE/PW only
+  conv_flags:                     # model convective-contamination flags (D-410)
+    refc_dbz: 35                  # composite reflectivity threshold (convective cores)
+    refc_radii_km: [10, 20]       # halo radii checked (GRIB surface table refc_max_{r}km)
+    prate_mmhr: 5.0               # ~= 35 dBZ via Z=200R^1.6 (5.6 mm/h); halo prate_max_{r}km
+    prate_radii_km: [10, 20]
+    primary: {refc_radius_km: 20, prate_radius_km: 10}   # model_conv = refc_max_20km>=35 OR prate_max_10km>=5
+    bufkit_tp01_mm: 5.0           # BUFKIT point 1-h precip (c01m is always 0 in RRFS: no convective scheme)
+    bufkit_min_omega_pas: -10.0   # strongest column ascent (p>=200 hPa) <= -10 Pa/s (~1.5 m/s at 500 hPa)
+  regimes:                        # classification of the OBSERVED sounding only (D-006, D-411)
+    preconv_mlcape: 500           # Laflin (2013)
+    weak_preconv_mlcape: 100
+    dry_pw_percentile: 25         # station-relative PW percentile ...
+    dry_pw_window_days: 30        # ... among the station's soundings within +-30 days of day-of-year (any year)
+    dry_pw_min_n: 30              # fewer than this in the window -> use all of the station's soundings
+    dry_wind_layer_m: 1000        # mean wind 0-1 km AGL must have a northerly component (v < 0)
+    dry_max_mlcape: 100
+    sbi_min_strength_c: 3.0       # surface-based inversion: max T in 0-1 km minus surface T >= this
+    sbi_layer_m: 1000
+  obs_psfc_suspect_hpa: 5.0       # flag RAOBs whose surface pressure differs from the short-lead model by more than this (D-414)

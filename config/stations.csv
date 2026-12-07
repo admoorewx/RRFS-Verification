@@ -1,0 +1,84 @@
+icao,wmo,name,lat,lon,elev_m,verified,notes
+ABQ,72365,"ALBUQUERQUE/INT., NM., USA",35.038,-106.6228,1619,True,235 launches in period (117x00Z 36x12Z 82x other); last 2026-12-06 12:00:00
+ABR,72659,"ABERDEEN/REG., SD., USA",45.4545,-98.4142,398,True,238 launches in period (115x00Z 36x12Z 87x other); last 2026-12-06 12:00:00
+ALB,72518,"ALBANY COUNTY AIRPORT,  NY., USA",42.6802,-73.8159,111,True,233 launches in period (116x00Z 116x12Z 1x other); last 2026-12-06 12:00:00
+AMA,72363,"AMARILLO/INTL., TX., USA",35.2324,-101.7086,1094,True,239 launches in period (115x00Z 39x12Z 85x other); last 2026-12-06 12:00:00
+AMF3,72800,"ARM AMF3, AL, USA",34.34,-87.34,293,True,450 launches in period (114x00Z 111x12Z 225x other); last 2026-12-05 00:00:00
+APX,72634,"GAYLORD, MI., USA",44.9082,-84.7193,448,True,233 launches in period (115x00Z 116x12Z 2x other); last 2026-12-06 12:00:00
+BIS,72764,"BISMARCK/MUN., ND., USA",46.7716,-100.7617,506,True,233 launches in period (117x00Z 36x12Z 80x other); last 2026-12-06 12:00:00
+BMX,72230,"BIRMINGHAM, AL, USA",33.18,-86.7828,174,True,246 launches in period (113x00Z 117x12Z 16x other); last 2026-12-06 16:00:00
+BNA,72327,"NASHVILLE/OLD HICKORY, TN., USA",36.2469,-86.5618,180,True,UWyo check failed this run; status carried over from previous stations.csv; 227 launches in period (112x00Z 108x12Z 7x other); last 2026-12-06 12:00:00
+BOI,72681,"BOISE/MUN., ID., USA",43.568,-116.2096,873,True,233 launches in period (117x00Z 36x12Z 80x other); last 2026-12-06 12:00:00
+BRO,72250,"BROWNSVILLE/INT., TX, USA",25.9159,-97.4207,7,True,213 launches in period (103x00Z 39x12Z 71x other); last 2026-12-06 12:00:00
+BUF,72528,"BUFFALO/GREATER BUFFALO INT., NY., USA",42.94,-78.7245,218,True,229 launches in period (113x00Z 116x12Z 0x other); last 2026-12-06 12:00:00
+CAR,72712,"CARIBOU/MUN., ME., USA",46.8681,-68.0135,190,True,added (missing from first candidate list); 228 launches in period (115x00Z 35x12Z 78x other); last 2026-12-06 12:00:00
+CHS,72208,"CHARLESTON/MUN., SC., USA",32.8948,-80.0278,13,True,233 launches in period (113x00Z 117x12Z 3x other); last 2026-12-06 12:00:00
+CRP,72251,"CORPUS CHRISTI/INT.,  TX., USA",27.7794,-97.5051,15,True,241 launches in period (116x00Z 64x12Z 61x other); last 2026-12-06 12:00:00
+DDC,72451,"DODGE CITY/MUN., KS., USA",37.7626,-99.9695,789,True,239 launches in period (117x00Z 36x12Z 86x other); last 2026-12-06 12:00:00
+DRT,72261,"DEL RIO/INT., TX., USA",29.3744,-100.9179,313,True,233 launches in period (112x00Z 111x12Z 10x other); last 2026-12-06 12:00:00
+DTX,72632,"WHITE LAKE, MI., USA",42.6992,-83.4714,330,True,224 launches in period (110x00Z 113x12Z 1x other); last 2026-12-06 12:00:00
+DVN,74455,"QUAD CITY, IA., USA",41.6125,-90.58,230,True,243 launches in period (117x00Z 36x12Z 90x other); last 2026-12-06 12:00:00
+EDW,72381,"EDWARDS AFB, CA., USA",34.9,-117.88,723,True,19 launches in period (3x00Z 0x12Z 16x other); last 2026-12-05 00:00:00; irregular/non-routine launch site
+EPZ,72364,"SANTA TERESA, NM., USA",31.8727,-106.6971,1254,True,235 launches in period (112x00Z 39x12Z 84x other); last 2026-12-06 12:00:00
+FFC,72215,"PEACHTREE CITY, GA., USA",33.3561,-84.5673,245,True,232 launches in period (112x00Z 115x12Z 5x other); last 2026-12-06 18:00:00
+FGZ,72376,"FLAGSTAFF, AZ, USA",35.2306,-111.8202,2179,True,234 launches in period (116x00Z 37x12Z 81x other); last 2026-12-06 12:00:00
+FWD,72249,"FORT WORTH, TX., USA",32.8354,-97.2973,198,True,228 launches in period (108x00Z 112x12Z 8x other); last 2026-12-06 12:00:00
+GGW,72768,"GLASGOW/INT., MT., USA",48.206,-106.6265,692,True,233 launches in period (114x00Z 36x12Z 83x other); last 2026-12-06 12:00:00
+GJT,72476,"GRAND JUNCTION/WALKER FIELD, CO., USA",39.1197,-108.5242,1474,True,233 launches in period (115x00Z 36x12Z 82x other); last 2026-12-06 12:00:00
+GRB,72645,"GREEN BAY/A.-STRAUBEL, WI., USA",44.4976,-88.1117,209,True,178 launches in period (62x00Z 63x12Z 53x other); last 2026-12-06 12:00:00
+GSO,72317,"GREENSBORO/G.-HIGH PT., NC., USA",36.0982,-79.943,275,True,235 launches in period (115x00Z 116x12Z 4x other); last 2026-12-06 12:00:00
+GYX,74389,"GRAY, ME., USA",43.8925,-70.2572,124,True,232 launches in period (115x00Z 117x12Z 0x other); last 2026-12-06 12:00:00
+IAD,72403,"STERLING, VA., USA",38.9764,-77.4854,88,True,233 launches in period (114x00Z 117x12Z 2x other); last 2026-12-06 12:00:00
+ILN,72426,"WILMINGTON, OH., USA",39.4212,-83.8211,323,True,233 launches in period (116x00Z 116x12Z 1x other); last 2026-12-06 12:00:00
+ILX,74560,"LINCOLN, IL., USA",40.1512,-89.3374,179,True,238 launches in period (117x00Z 114x12Z 7x other); last 2026-12-06 12:00:00
+INL,72747,"INT.FALLS/FALLS INT. MN., USA",48.5654,-93.3957,357,True,233 launches in period (116x00Z 117x12Z 0x other); last 2026-12-06 12:00:00
+JAN,72235,"JACKSON/ALLEN C. THOMPSON FIELD, MS., USA",32.3211,-90.0803,87,True,242 launches in period (117x00Z 116x12Z 9x other); last 2026-12-06 12:00:00
+JAX,72206,"JACKSONVILLE/INTNL.,  FL., USA",30.4833,-81.7012,10,True,235 launches in period (39x00Z 114x12Z 82x other); last 2026-12-06 12:00:00
+KEY,72201,"KEY WEST/INT., FL, USA",24.553,-81.7887,13,True,236 launches in period (115x00Z 113x12Z 8x other); last 2026-12-06 12:00:00
+LBF,72562,"NORTH PLATTE/LEE BIRD, NE., USA",41.1338,-100.6999,849,True,236 launches in period (114x00Z 34x12Z 88x other); last 2026-12-06 12:00:00
+LCH,72240,"LAKE CHARLES/MUN.,  LA., USA",30.1257,-93.2171,5,True,251 launches in period (116x00Z 41x12Z 94x other); last 2026-12-06 12:00:00
+LGF,74005,Yuma Proving 74005,32.86,-114.03,230,True,added (Yuma PG; irregular); 92 launches in period (10x00Z 1x12Z 81x other); last 2026-11-30 21:00:00; irregular/non-routine launch site
+LIX,72233,"SLIDELL/MUN. LA, USA",30.3381,-89.8249,10,True,246 launches in period (117x00Z 116x12Z 13x other); last 2026-12-06 12:00:00
+LKN,72582,"ELKO, NV., USA",40.8602,-115.7415,1593,True,235 launches in period (116x00Z 36x12Z 83x other); last 2026-12-06 12:00:00
+LMN,74646,"LAMONT, OK., USA",36.62,-97.48,317,True,154 launches in period (2x00Z 102x12Z 50x other); last 2026-12-04 15:00:00
+LZK,72340,"LITTLE ROCK/ADAMS FLD,  AR., USA",34.8365,-92.2596,173,True,237 launches in period (113x00Z 115x12Z 9x other); last 2026-12-06 12:00:00
+MAF,72265,"MIDLAND/MIDLAND REG. AIR TERM., TX., USA",31.9428,-102.1897,874,True,232 launches in period (113x00Z 87x12Z 32x other); last 2026-12-06 12:00:00
+MFL,72202,"MIAMI, FL, USA",25.7563,-80.3836,4,True,243 launches in period (115x00Z 104x12Z 24x other); last 2026-12-06 12:00:00
+MFR,72597,"MEDFORD/MEDFORD-JACKSON COUNTY, OR., USA",42.3769,-122.8821,398,True,233 launches in period (116x00Z 36x12Z 81x other); last 2026-12-06 12:00:00
+MHX,72305,"NEWPORT, NC., USA",34.7759,-76.8776,11,True,247 launches in period (117x00Z 117x12Z 13x other); last 2026-12-06 12:00:00
+MPX,72649,"CHANHASSEN, MN., USA",44.849,-93.5643,290,True,233 launches in period (113x00Z 112x12Z 8x other); last 2026-12-06 12:00:00
+NKX,72293,"SAN DIEGO/MIRAMAR,  NAS, CA., USA",32.8451,-117.1237,134,True,203 launches in period (103x00Z 96x12Z 4x other); last 2026-12-06 12:00:00
+OAK,72493,"OAKLAND/METROP. OAKLAND INT., CA., USA",37.7445,-122.2236,4,True,229 launches in period (114x00Z 114x12Z 1x other); last 2026-12-06 12:00:00
+OAX,72558,"VALLEY, NE., USA",41.3195,-96.3819,352,True,243 launches in period (117x00Z 37x12Z 89x other); last 2026-12-06 12:00:00
+OKX,72501,"UPTON, NY., USA",40.8652,-72.8628,20,True,234 launches in period (117x00Z 117x12Z 0x other); last 2026-12-06 12:00:00
+OTX,72786,"SPOKANE, WA., USA",47.6816,-117.6266,729,True,234 launches in period (38x00Z 37x12Z 159x other); last 2026-12-06 12:00:00
+OUN,72357,"NORMAN/MAX WESTHEIMER A, OK., USA",35.1808,-97.4378,345,True,251 launches in period (116x00Z 117x12Z 18x other); last 2026-12-06 12:00:00
+PIT,72520,"PITTSBURGH/MOON TOWNSHIP, PA., USA",40.5313,-80.2173,359,True,238 launches in period (117x00Z 117x12Z 4x other); last 2026-12-06 12:00:00
+PSR,74626,"WFO PHOENIX, AZ., USA",33.45,-111.95,384,True,added (Phoenix; irregular); 50 launches in period (6x00Z 39x12Z 5x other); last 2026-11-01 21:00:00; irregular/non-routine launch site
+REV,72489,"RENO, NV., USA",39.5683,-119.7952,1518,True,234 launches in period (117x00Z 117x12Z 0x other); last 2026-12-06 12:00:00
+RIW,72672,"RIVERTON, WY., USA",43.0649,-108.4766,1699,True,230 launches in period (114x00Z 36x12Z 80x other); last 2026-12-06 12:00:00
+RNK,72318,"BLACKSBURG, VA., USA",37.2059,-80.4142,639,True,231 launches in period (113x00Z 117x12Z 1x other); last 2026-12-06 12:00:00
+SGF,72440,"SPRINGFIELD/MUN., MO., USA",37.2359,-93.4021,391,True,238 launches in period (116x00Z 116x12Z 6x other); last 2026-12-06 12:00:00
+SHV,72248,"SHREVEPORT/REG., LA., USA",32.4517,-93.8417,85,True,244 launches in period (117x00Z 39x12Z 88x other); last 2026-12-06 12:00:00
+SLC,72572,"SALT LAKE CITY/INTNL UT., USA",40.7725,-111.9547,1289,True,234 launches in period (117x00Z 116x12Z 1x other); last 2026-12-06 12:00:00
+SLE,72694,"SALEM/MCNARY, OR., USA",44.9096,-123.0094,63,True,222 launches in period (109x00Z 113x12Z 0x other); last 2026-12-06 12:00:00
+TBW,72210,"TAMPA BAY AREA, FL., USA",27.7053,-82.4013,13,True,232 launches in period (107x00Z 115x12Z 10x other); last 2026-12-06 12:00:00
+TFX,72776,"GREAT FALLS, MT., USA",47.4605,-111.3854,1133,True,219 launches in period (108x00Z 108x12Z 3x other); last 2026-12-06 12:00:00
+TOP,72456,"TOPEKA/MUN., KS., USA",39.0736,-95.6289,272,True,227 launches in period (108x00Z 109x12Z 10x other); last 2026-12-06 12:00:00
+UIL,72797,"QUILLAYUTE, WA., USA",47.9348,-124.5595,57,True,227 launches in period (115x00Z 112x12Z 0x other); last 2026-12-06 12:00:00
+UNR,72662,"RAPID CITY WFO, SD., USA",44.073,-103.2103,1029,True,232 launches in period (116x00Z 36x12Z 80x other); last 2026-12-06 12:00:00
+VBG,72393,"VANDENBERG AFB, CA., USA",34.75,-120.56,121,True,225 launches in period (113x00Z 111x12Z 1x other); last 2026-12-06 12:00:00
+VEF,72388,"LAS VEGAS, NV, USA",36.0471,-115.1847,698,True,226 launches in period (64x00Z 113x12Z 49x other); last 2026-12-06 12:00:00
+VPS,72221,"VALPARAISO/EGLIN AFB, FL., USA",30.48,-86.51,29,True,added (Eglin AFB; irregular); 27 launches in period (0x00Z 0x12Z 27x other); last 2026-11-13 18:00:00; irregular/non-routine launch site
+XMR,74794,"CAPE KENNEDY, FL., USA",28.46,-80.55,3,True,280 launches in period (113x00Z 33x12Z 134x other); last 2026-12-06 12:00:00
+YPG,74006,"YUMA PROVING GROUNDS (TOWER M), AZ, USA",32.92,-113.8,141,True,35 launches in period (6x00Z 0x12Z 29x other); last 2026-12-05 21:00:00; irregular/non-routine launch site
+1Y7,74004,"Yuma Proving Ground, AZ, USA",32.5,-114.4,231,False,added (Yuma PG; irregular); 0 launches in period (0x00Z 0x12Z 0x other); last 2026-07-22 18:00:00
+APG,74002,Phillips Aaf/Abe  MD/US,39.47,-76.1,3,False,added (Aberdeen PG; irregular); 0 launches in period (0x00Z 0x12Z 0x other); last None
+CHH,74494,Chatham,41.6569,-69.9589,8,False,0 launches in period (0x00Z 0x12Z 0x other); last None
+DNR,72469,Denver / Staple  CO/US,39.78,-104.8,1611,False,0 launches in period (0x00Z 0x12Z 0x other); last None
+DPG,74003,"Dugway Proving Grounds, UT, USA",40.2,-112.9,1337,False,added (Dugway PG; irregular); 0 launches in period (0x00Z 0x12Z 0x other); last 2026-02-12 18:00:00
+DRA,72387,Mercury/Desert R  NV/US,36.62,-116.0,1039,False,0 launches in period (0x00Z 0x12Z 0x other); last None
+NTD,72391,Pt Mugu Naws  CA/US,34.12,-119.1,7,False,0 launches in period (0x00Z 0x12Z 0x other); last None
+TLH,72214,Tallahassee Rgnl  FL/US,30.4,-84.3,52,False,0 launches in period (0x00Z 0x12Z 0x other); last None
+TUS,72274,"TUCSON/INT., AZ., USA",32.12,-110.9,753,False,0 launches in period (0x00Z 0x12Z 0x other); last 2026-01-26 00:00:00
+WAL,72402,Wallops Is Stn  VA/US,37.93,-75.4,13,False,0 launches in period (0x00Z 0x12Z 0x other); last None

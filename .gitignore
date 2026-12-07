@@ -1,0 +1,12 @@
+data/
+logbook/
+references/*.pdf
+references/scns/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+*.idx
+*.grib2
+outputs/
+logs/
+config/stations.READY
