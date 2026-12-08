@@ -2,7 +2,7 @@
 # Wait for any running fetch_uwyo.py to exit, then parse -> QC -> counts. Log: logs/obs_post_fetch.log
 cd "$(dirname "$0")/../.." || exit 1
 PY=~/miniconda3/envs/rrfs_verif/bin/python
-while pgrep -f "python scripts/obs/fetch_uwyo.py" > /dev/null; do sleep 300; done
+while pgrep -f "^[^ ]*python[0-9.]* [^ ]*scripts/obs/fetch_uwyo.py" > /dev/null; do sleep 300; done
 {
   echo "=== post-fetch processing started $(date -u)"
   tail -2 logs/fetch_uwyo.log

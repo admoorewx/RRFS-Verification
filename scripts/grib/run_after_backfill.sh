@@ -3,5 +3,5 @@
 # config/special_valid_times.csv (06/18Z, decision D-010) is processed. Idempotent.
 cd /mnt/g/rrfs_verif
 PY=~/miniconda3/envs/rrfs_verif/bin/python
-while pgrep -f "scripts/grib/extract_profiles.py --run" >/dev/null; do sleep 120; done
+while pgrep -f "^[^ ]*python[0-9.]* [^ ]*scripts/grib/extract_profiles.py --run" >/dev/null; do sleep 120; done
 $PY scripts/grib/extract_profiles.py --run --retry-missing >> data/processed/grib/logs/backfill_specials.log 2>&1
