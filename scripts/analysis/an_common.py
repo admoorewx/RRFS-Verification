@@ -85,7 +85,7 @@ LAYERS = [  # name, vtype, lo, hi (AGL m, inclusive lo for the first layer) or p
 LAYER_NAMES = [x[0] for x in LAYERS]
 LAYER_MIN_FRAC = 0.5      # a sounding's AGL layer mean needs >= half of the layer's 100-m levels
 
-GRIB_LEADS = [1, 3, 6, 12, 24, 36, 48, 72]
+GRIB_LEADS = [3, 6, 12, 24, 36, 48, 72]  # D-012
 FEATURED_LEADS = [12, 24, 48, 72]
 BUFKIT_LEADS_MAX = 84
 GRIB_POINTS = ["near1", "near2", "near3", "near4", "interp", "best4", "spread4"]

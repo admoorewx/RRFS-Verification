@@ -79,7 +79,7 @@ obs:
 model:
   # lead times (h) for verification. 72 h added per user (operationally important).
   # 48/72 h only available from 00/06/12/18Z cycles (84 h runs); hourly cycles run to 18 h.
-  leads_grib: [1, 3, 6, 12, 24, 36, 48, 72]
+  leads_grib: [3, 6, 12, 24, 36, 48, 72]   # 1 h dropped: no 3-D output from off-3h cycles (D-012)
   leads_bufkit: all                     # every lead 0-84 h is cheap from BUFKIT
   bufkit_cycle_hours: [0, 6, 12, 18]    # only these cycles have bufrsnd on AWS / rrfs on IEM (D-201)
   aws_bucket: noaa-rrfs-ops-pds
