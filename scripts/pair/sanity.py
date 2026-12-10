@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Sanity checks for the pairing stage: sign convention, error distributions, outliers, spot-check plots.
 
-Outputs (outputs/pair/): sanity_report.txt, error_hist_0-3km.png, mean_error_profiles.png, outliers.csv,
+Outputs (<outputs_dir>/pair/, RRFS: outputs/pair/): sanity_report.txt, error_hist_0-3km.png, mean_error_profiles.png, outliers.csv,
 spot_<ICAO>_<YYYYmmddHH>_f<lead>.png
 Run: ~/miniconda3/envs/rrfs_verif/bin/python scripts/pair/sanity.py [--pairs-dir DIR] [--lead 12] [--n-spot 4]
 """
@@ -19,12 +19,13 @@ import pandas as pd  # noqa: E402
 import pyarrow.dataset as ds  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.common.config import load_config, project_path  # noqa: E402
+from scripts.common.config import load_config, mpath, project_path  # noqa: E402
+from scripts.common.model import canon_source  # noqa: E402
 
 # reference categorical palette (dataviz skill), fixed order; obs drawn in primary text ink
-COL = {"obs": "#191919", "grib3km": "#257de0", "bufkit_aws": "#f47230", "bufkit_aws_tm": "#00b894",
+COL = {"obs": "#191919", "grib": "#257de0", "bufkit": "#f47230", "bufkit_tm": "#00b894",
        "corner": "#9c9c9c"}
-LABEL = {"grib3km": "GRIB interp", "bufkit_aws": "BUFKIT nearest", "bufkit_aws_tm": "BUFKIT time-matched"}
+LABEL = {"grib": "GRIB interp", "bufkit": "BUFKIT nearest", "bufkit_tm": "BUFKIT time-matched"}
 OUTLIER_ABS = {"temp_c": 10, "dwpt_c": 30, "mixr_gkg": 8, "u_ms": 25, "v_ms": 25, "wspd_ms": 25, "hght_m": 100}
 
 
@@ -40,13 +41,13 @@ def style(ax):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs-dir")
-    ap.add_argument("--out", default="outputs/pair")
+    ap.add_argument("--out", default=None, help="default: <outputs_dir>/pair")
     ap.add_argument("--lead", type=int, default=12)
     ap.add_argument("--n-spot", type=int, default=4)
     a = ap.parse_args()
     cfg = load_config()
     pdir = project_path(a.pairs_dir or cfg["pairs"]["out_dir"])
-    out = project_path(a.out)
+    out = project_path(a.out) if a.out else mpath("outputs_dir") / "pair"
     out.mkdir(parents=True, exist_ok=True)
     for f in out.glob("spot_*.png"):      # spot plots are regenerated each run
         f.unlink()
@@ -57,6 +58,7 @@ def main():
     e = agl.to_table(columns=cols, filter=ds.field("estimate_type") == "model").to_pandas()
     for c in ("source", "point", "variable", "estimate_type"):
         e[c] = e[c].astype(str)
+    e["source"] = canon_source(e["source"])          # legacy IDs from dates paired before D-016
 
     # 1. sign convention
     nd = e.variable != "wdir_deg"
@@ -82,7 +84,7 @@ def main():
         x = sel[sel.variable == v]
         lim = np.nanpercentile(np.abs(x.error), 99.5) if len(x) else 1
         bins = np.linspace(-lim, lim, 61)
-        for src in ("grib3km", "bufkit_aws", "bufkit_aws_tm"):
+        for src in ("grib", "bufkit", "bufkit_tm"):
             y = x[x.source == src].error
             if len(y) == 0:
                 continue
@@ -103,7 +105,7 @@ def main():
     sl = e[(e.lead_h == lead) & e.qc_pass & e.point.isin(["interp", "nearest"])]
     fig, axs = plt.subplots(1, 4, figsize=(12, 5.5), sharey=True)
     for ax, v in zip(axs, ["temp_c", "dwpt_c", "u_ms", "v_ms"]):
-        for src in ("grib3km", "bufkit_aws", "bufkit_aws_tm"):
+        for src in ("grib", "bufkit", "bufkit_tm"):
             g = sl[(sl.variable == v) & (sl.source == src)].groupby("level").error.agg(["mean", "count"])
             g = g[g["count"] >= 5]
             if len(g):
@@ -137,7 +139,7 @@ def main():
     # 5. spot checks: random QC-passed RAOBs having both GRIB and BUFKIT at a common lead
     rng = np.random.default_rng(42)
     picks = []
-    for src in ("grib3km", "bufkit_aws"):
+    for src in ("grib", "bufkit"):
         c = e[e.qc_pass & (e.source == src) & (e.lead_h > 0)][["icao", "nominal_time", "lead_h"]].drop_duplicates()
         if len(c):
             picks.append(c.iloc[rng.choice(len(c), size=min((a.n_spot + 1) // 2, len(c)), replace=False)])
@@ -149,10 +151,10 @@ def main():
             xv = x[x.variable == v]
             ob = xv.drop_duplicates("level").sort_values("level")
             for pt in ("c00", "c10", "c01", "c11"):
-                c = xv[(xv.source == "grib3km") & (xv.point == pt)].sort_values("level")
+                c = xv[(xv.source == "grib") & (xv.point == pt)].sort_values("level")
                 ax.plot(c.model, c.level / 1000, color=COL["corner"], lw=0.8,
                         label="GRIB corners" if pt == "c00" else None)
-            for src, pt in (("grib3km", "interp"), ("bufkit_aws", "nearest"), ("bufkit_aws_tm", "nearest")):
+            for src, pt in (("grib", "interp"), ("bufkit", "nearest"), ("bufkit_tm", "nearest")):
                 c = xv[(xv.source == src) & (xv.point == pt)].sort_values("level")
                 if len(c):
                     ax.plot(c.model, c.level / 1000, color=COL[src], lw=2, label=LABEL[src])

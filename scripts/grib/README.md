@@ -12,8 +12,9 @@ Decisions are logged as D-300 to D-310 in `logbook/DECISION_LOG.md`.
 
 Use `~/miniconda3/envs/rrfs_verif/bin/python`. It needs eccodes, numpy, pandas, pyarrow,
 xarray, netCDF4, pyproj, requests and matplotlib, all listed in `environment.yml`.
-Settings are in the `grib:` block of `config/config.yaml`; the leads come from `model.leads_grib`
-and the period from `period`.
+Settings are in the `grib:` block of `config/config.yaml` and the `grib:` block of the model profile
+(`config/models/<id>.yaml`: archive URL, file-name template, variables, cycles with 3-D output, leads); the
+period comes from `period`.
 
 ## Steps
 

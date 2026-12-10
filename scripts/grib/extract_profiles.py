@@ -1,15 +1,16 @@
 #!/usr/bin/env python
-"""Steps 2-4: stream RRFS 3-km GRIB2 messages from AWS by byte range and extract the
+"""Steps 2-4: stream the model's GRIB2 messages from its archive by byte range and extract the
 4 grid points surrounding each RAOB site, plus a bilinear "interp" point and halo patches.
 
-For each (cycle, lead):
-  prslev: HGT, TMP, SPFH, UGRD, VGRD on 1000..100 hPa (37 levels)  -> ~245 MB fetched
-  2dfld : PRES/HGT sfc, 2 m TMP/DPT/SPFH, 10 m U/V, REFC, MAXREF(1 km, 1-h max),
-          PRATE, APCP (1 h), CAPE/CIN (sfc, 90-0 mb, 255-0 mb), PWAT, HPBL   -> ~25 MB
+Archive, file names, variables and cycle schedule come from the model profile (config/models/<id>.yaml, D-016).
+For each (cycle, lead), e.g. RRFS:
+  plev (prslev): HGT, TMP, SPFH, UGRD, VGRD on 1000..100 hPa (37 levels)  -> ~245 MB fetched
+  sfc  (2dfld) : PRES/HGT sfc, 2 m TMP/DPT/SPFH, 10 m U/V, REFC, MAXREF(1 km, 1-h max),
+                 PRATE, APCP (1 h), CAPE/CIN (sfc, 90-0 mb, 255-0 mb), PWAT, HPBL   -> ~25 MB
 Messages are decoded in memory (never written to disk). Winds are rotated from
 grid-relative to earth-relative (uvRelativeToGrid=1, D-304).
 
-Outputs (under data/processed/grib/):
+Outputs (under the model's grib_dir, e.g. data/processed/grib/ for RRFS):
   profiles/valid_month=YYYY-MM/prof_<init>_f<lead>.parquet   one row per station/point/level
   surface/valid_month=YYYY-MM/sfc_<init>_f<lead>.parquet     one row per station/point (+halo stats)
   halo/valid_month=YYYY-MM/halo_<init>_f<lead>.nc            41x41 patches, 3D + 2D (D-305)
@@ -37,37 +38,31 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.config import load_config, project_path, period, parse_utc  # noqa: E402
-from common import rrfs_aws as ra  # noqa: E402
-from common.rrfs_grid import Grid, dewpoint_from_q, haversine_km  # noqa: E402
+from common import model as M  # noqa: E402
+from common import grib_http as ra  # noqa: E402
+from common.lcc_grid import Grid, dewpoint_from_q, haversine_km  # noqa: E402
 
-SOURCE = "grib3km"
+SOURCE = M.GRIB
 MANIFEST_FIELDS = ["init_time", "lead_h", "valid_time", "status", "station_set_hash", "n_stations",
                    "prs_index", "sfc_index", "n_prs_msgs", "n_sfc_msgs", "bytes", "seconds",
                    "finished_utc", "message"]
 POINTS = ["c00", "c10", "c01", "c11"]
 
-# 2D field spec: name -> (var, level, time-kind) ; kind: inst | max1h | acc1h
-SFC_SPEC = {
-    "psfc": ("PRES", "surface", "inst"),
-    "zsfc": ("HGT", "surface", "inst"),
-    "t2m": ("TMP", "2 m above ground", "inst"),
-    "td2m": ("DPT", "2 m above ground", "inst"),
-    "q2m": ("SPFH", "2 m above ground", "inst"),
-    "u10": ("UGRD", "10 m above ground", "inst"),
-    "v10": ("VGRD", "10 m above ground", "inst"),
-    "refc": ("REFC", "entire atmosphere (considered as a single layer)", "inst"),
-    "maxref1km": ("MAXREF", "1000 m above ground", "max1h"),
-    "prate": ("PRATE", "surface", "inst"),
-    "apcp1h": ("APCP", "surface", "acc1h"),
-    "sbcape": ("CAPE", "surface", "inst"),
-    "sbcin": ("CIN", "surface", "inst"),
-    "mlcape": ("CAPE", "90-0 mb above ground", "inst"),
-    "mlcin": ("CIN", "90-0 mb above ground", "inst"),
-    "mucape": ("CAPE", "255-0 mb above ground", "inst"),
-    "mucin": ("CIN", "255-0 mb above ground", "inst"),
-    "pwat": ("PWAT", "entire atmosphere (considered as a single layer)", "inst"),
-    "hpbl": ("HPBL", "surface", "inst"),
-}
+# 2D fields the extraction knows how to store; which GRIB message each comes from is the profile's
+# grib.sfc_fields (name -> [var, level, time-kind]; kind: inst | max1h | acc1h). A field the model lacks is NaN;
+# only psfc and zsfc are required.
+SFC_NAMES = ["psfc", "zsfc", "t2m", "td2m", "q2m", "u10", "v10", "refc", "maxref1km", "prate", "apcp1h",
+             "sbcape", "sbcin", "mlcape", "mlcin", "mucape", "mucin", "pwat", "hpbl"]
+
+
+def sfc_spec(prof) -> dict:
+    spec = {k: tuple(v) for k, v in prof["grib"]["sfc_fields"].items()}
+    bad = set(spec) - set(SFC_NAMES)
+    if bad:
+        raise ValueError(f"profile grib.sfc_fields: unknown names {sorted(bad)} (known: {SFC_NAMES})")
+    return spec
+
+
 HALO_STAT_FIELDS = ["refc", "maxref1km", "prate", "apcp1h"]
 
 
@@ -91,11 +86,12 @@ class Ctx:
         self.cfg = cfg
         g = cfg["grib"]
         self.out = project_path(g["out_dir"])
-        self.url = cfg["model"]["aws_url"]
+        self.prof = cfg["model"]
+        self.sfc_spec = sfc_spec(self.prof)
         self.H = int(g["halo_half_width"])
         self.radii = list(g["halo_radii_km"])
         self.levels = [float(p) for p in range(int(g["pressure_bottom_hpa"]), int(g["pressure_top_hpa"]) - 1, -25)]
-        self.prs_vars = list(g["prslev_vars"])
+        self.prs_vars = list(self.prof["grib"]["plev_vars"])
         self.http_workers = int(g["workers_http"])
         import json
         meta = json.loads((self.out / "grid" / "grid_meta.json").read_text())
@@ -149,7 +145,8 @@ class Ctx:
 def plan_pairs(cfg) -> pd.DataFrame:
     g = cfg["grib"]
     start, end = period(cfg)
-    leads = [int(x) for x in cfg["model"]["leads_grib"]]
+    prof = cfg["model"]
+    leads = [int(x) for x in prof["grib"]["leads"]]
     valid = []
     t = start.replace(minute=0, second=0, microsecond=0)
     while t <= end:
@@ -169,8 +166,8 @@ def plan_pairs(cfg) -> pd.DataFrame:
     for v in valid:
         for L in leads:
             init = v - timedelta(hours=L)
-            if L > 18 and init.hour % 6 != 0:
-                continue  # hourly cycles only run to f018
+            if not M.has_plev_output(prof, init.hour, L):
+                continue  # this cycle has no 3-D output at this lead (profile grib.cycles; D-012)
             rows.append(dict(init_time=init, lead_h=L, valid_time=v))
     df = pd.DataFrame(rows).drop_duplicates(["init_time", "lead_h"])
     df = df.sort_values(["init_time", "lead_h"]).reset_index(drop=True)  # oldest first (D-306)
@@ -222,12 +219,12 @@ def process_pair(cfg, init: datetime, lead: int, write_halo: bool = True) -> dic
                valid_time=valid.strftime("%Y-%m-%dT%H:%MZ"), station_set_hash=C.station_hash,
                n_stations=C.S)
     idx_cache = C.out / "idx_cache"
-    prs_url = f"{C.url}/{ra.rrfs_key(init, lead, 'prslev')}"
-    sfc_url = f"{C.url}/{ra.rrfs_key(init, lead, '2dfld')}"
+    prs_url = M.grib_url(C.prof, init, lead, "plev")
+    sfc_url = M.grib_url(C.prof, init, lead, "sfc")
     pi = ra.get_index(prs_url, cache_dir=str(idx_cache))
     si = ra.get_index(sfc_url, cache_dir=str(idx_cache))
     if pi is None or si is None:
-        res.update(status="missing", message=f"prslev={'ok' if pi else 'absent'} 2dfld={'ok' if si else 'absent'}",
+        res.update(status="missing", message=f"plev={'ok' if pi else 'absent'} sfc={'ok' if si else 'absent'}",
                    seconds=round(time.time() - t0, 1))
         return res
     (pmsgs, phow), (smsgs, show) = pi, si
@@ -244,19 +241,19 @@ def process_pair(cfg, init: datetime, lead: int, write_halo: bool = True) -> dic
                 psel[(m.var, p)] = m
     missing = [(v, p) for v in C.prs_vars for p in C.levels if (v, p) not in psel]
     if missing:
-        res.update(status="error", message=f"prslev missing {len(missing)} msgs e.g. {missing[:3]}",
+        res.update(status="error", message=f"plev missing {len(missing)} msgs e.g. {missing[:3]}",
                    seconds=round(time.time() - t0, 1))
         return res
     ssel = {}
-    for name, (var, lev, kind) in SFC_SPEC.items():
+    for name, (var, lev, kind) in C.sfc_spec.items():
         ft = ftime_str(lead, kind)
         cand = [m for m in smsgs if m.var == var and m.level == lev and m.ftime == ft]
         if cand:
             ssel[name] = cand[0]
-    sfc_missing = [n for n in SFC_SPEC if n not in ssel]
+    sfc_missing = [n for n in SFC_NAMES if n not in ssel]
     for need in ("psfc", "zsfc"):
         if need not in ssel:
-            res.update(status="error", message=f"2dfld missing {need}", seconds=round(time.time() - t0, 1))
+            res.update(status="error", message=f"sfc missing {need}", seconds=round(time.time() - t0, 1))
             return res
     res.update(n_prs_msgs=len(psel), n_sfc_msgs=len(ssel))
 

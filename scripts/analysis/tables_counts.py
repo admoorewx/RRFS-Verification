@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from an_common import parse_args_common, paths, project_path
+from scripts.common.model import canon_source
 
 HOURS = {0: "00", 12: "12", 18: "18"}
 
@@ -65,6 +66,7 @@ def main():
         p = pd.read_parquet(pi, columns=["source", "point", "lead_h", "qc_pass", "model_conv", "hour_class",
                                          "wmo", "nominal_time", "estimate_type"])
         p = p[p.estimate_type.astype(str) == "model"] if "estimate_type" in p else p
+        p["source"] = canon_source(p["source"])          # legacy IDs (D-016)
         p["point"] = p.point.astype(str).replace({"c00": "corner", "c10": "corner", "c01": "corner",
                                                   "c11": "corner"})
         p = p.drop_duplicates(["source", "point", "lead_h", "wmo", "nominal_time"])

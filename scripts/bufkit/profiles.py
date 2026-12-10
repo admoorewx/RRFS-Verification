@@ -1,4 +1,4 @@
-"""Convert decoded RRFS BUFR sounding subsets into tidy tables (one row per level / one row per hour).
+"""Convert decoded model BUFR sounding subsets (NCEP format, e.g. RRFS) into tidy tables (one row per level / one row per hour).
 
 Shared by decode_aws.py (AWS BUFR) and iem_buf.py (IEM text .buf) so both sources produce the same schema.
 """

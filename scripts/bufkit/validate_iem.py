@@ -5,7 +5,7 @@
 
 Writes outputs/bufkit/validation_iem_vs_aws.csv (per cycle/station/variable: n, max |diff|, mean diff)
 and outputs/bufkit/example_profile_{sid}_{cycle}_f{lead}.png.
-IEM file name = lower-case BUFR RPID (see config/bufkit_station_map.csv).
+IEM file name = lower-case BUFR RPID (see the model station map, profile paths.station_map).
 """
 from __future__ import annotations
 
@@ -21,11 +21,11 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bufr_station import STATION_MAP, member_id  # noqa: E402
-from common.config import project_path  # noqa: E402
+from common.config import load_config, mpath  # noqa: E402
 from decode_aws import AWS_DIR, decode_station, finalize  # noqa: E402
 from iem_buf import fetch, parse  # noqa: E402
 
-OUTDIR = project_path("outputs/bufkit")
+OUTDIR = mpath("outputs_dir") / "bufkit"
 VARS = ["pres_hpa", "hght_msl_m", "temp_c", "dwpt_c", "u_ms", "v_ms", "omega_pas"]
 
 
@@ -132,7 +132,7 @@ def main():
         L = args.plot_lead
         a1, b1 = a[a.lead_h == L], b[b.lead_h == L]
         vt = a1.valid_time.iloc[0]
-        title = (f"RRFS nearest-point sounding, {args.plot_sid.upper()} (BUFR {a1.bufr_id.iloc[0]}, "
+        title = (f"{load_config()['model']['name']} nearest-point sounding, {args.plot_sid.upper()} (BUFR {a1.bufr_id.iloc[0]}, "
                  f"{a1.model_lat.iloc[0]:.2f}, {a1.model_lon.iloc[0]:.2f}, {a1.model_elev_m.iloc[0]:.0f} m)\n"
                  f"init {pc[:8]} {pc[8:]}Z, f{L:02d}, valid {vt:%Y-%m-%d %HZ}; AWS decode vs IEM BUFKIT")
         plot(a1, b1, title, OUTDIR / f"example_profile_{args.plot_sid}_{pc}_f{L:02d}.png")

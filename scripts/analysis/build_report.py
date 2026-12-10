@@ -1,4 +1,4 @@
-"""Render reports/RRFS_verification_report.md from templates/report.md.j2 and the computed tables (deliverable 7).
+"""Render the model's report (profile paths.report_file; RRFS: reports/RRFS_verification_report.md) from templates/report.md.j2 and the computed tables (deliverable 7).
 
 Every number in the report comes from the analysis outputs; nothing is typed by hand. The report is labelled
 PRELIMINARY unless --final is given (D-508).
@@ -13,7 +13,8 @@ import numpy as np
 import pandas as pd
 from jinja2 import Environment, FileSystemLoader
 
-from an_common import (MIN_DAYS_CI, FEATURED_LEADS, VAR_LABEL, load_json, parse_args_common, paths, project_path)
+from an_common import (MODEL, MODEL_NAME, MIN_DAYS_CI, FEATURED_LEADS, VAR_LABEL, cape_subsets, cape_thr, load_json,
+                       parse_args_common, paths, project_path)
 
 HERE = Path(__file__).resolve().parent
 KEY_CELLS = [("temp_c", "0-1km"), ("dwpt_c", "0-1km"), ("mixr_gkg", "0-1km"), ("temp_c", "850hPa"),
@@ -60,12 +61,20 @@ def main():
     ap.add_argument("--final", action="store_true", help="drop the PRELIMINARY label (full dataset processed)")
     a = ap.parse_args()
     cfg, P = paths(a.pairs_dir, a.out_dir, a.work_dir, a.report_dir, a.obs_dir)
+    CAPE_KEYS = [(k, lab) for k, lab, _ in cape_subsets(cape_thr(cfg))]     # D-014; first = obs MLCAPE
     W, T, F = P["work"], P["tab"], P["fig"]
     meta = load_json(W / "reduce_meta.json")
     rel = lambda p: os.path.relpath(p, P["report"])
     ctx = {"preliminary": not a.final, "generated": pd.Timestamp.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
            "first_date": meta["first_date"], "last_date": meta["last_date"], "n_dates": meta["n_dates"],
-           "grib_leads": ", ".join(map(str, cfg["model"]["leads_grib"])), "n_boot": 1000}
+           "grib_leads": ", ".join(map(str, cfg["model"]["grib"]["leads"])), "n_boot": 1000}
+    # model-specific text from the profile (D-016)
+    rep = MODEL.get("report", {})
+    ctx.update(model_name=MODEL_NAME, model_id=MODEL["id"], model_long_name=MODEL.get("long_name", MODEL_NAME),
+               model_background=(rep.get("background") or "").strip(),
+               model_data_rows=(rep.get("data_rows") or "").strip().replace("{grib_leads}", ctx["grib_leads"]),
+               model_data_credit=(rep.get("data_credit") or "").strip(),
+               out_rel=os.path.relpath(P["out"], project_path(".")))
     ls = pd.read_parquet(W / "layer_stats.parquet")
     g_all = ls[(ls.stratum == "all")]
 
@@ -96,30 +105,32 @@ def main():
         ctx["inv_pct"] = f"{100 * n_raob / max(ctx['inv_total'], 1):.1f}"
     pc = pd.read_csv(T / "pair_counts_by_lead_source.csv") if (T / "pair_counts_by_lead_source.csv").exists() else None
     if pc is not None:
-        keep = pc[((pc.source == "grib3km") & (pc.point == "interp")) |
-                  ((pc.source == "bufkit_aws") & pc.lead_h.isin([0, 6, 12, 24, 36, 48, 72, 84]))]
+        keep = pc[((pc.source == "grib") & (pc.point == "interp")) |
+                  ((pc.source == "bufkit") & pc.lead_h.isin([0, 6, 12, 24, 36, 48, 72, 84]))]
         t = keep.pivot_table(index="lead_h", columns="source", values="n_qc_pass", aggfunc="sum").reset_index()
-        ctx["tbl_pairs"] = md(t.rename(columns={"lead_h": "lead (h)", "grib3km": "GRIB (per point)",
-                                                "bufkit_aws": "BUFKIT"}).fillna(0).astype(int))
+        ctx["tbl_pairs"] = md(t.rename(columns={"lead_h": "lead (h)", "grib": "GRIB (per point)",
+                                                "bufkit": "BUFKIT"}).fillna(0).astype(int))
     else:
         ctx["tbl_pairs"] = ""
 
     # ---------------- figures
     fig = {"sample_map": rel(F / "maps/map_stations_sample_size.png"),
-           "overview_agl": rel(F / "profiles/overview_agl_grib3km-interp.png"),
-           "overview_plev": rel(F / "profiles/overview_plev_grib3km-interp.png"),
+           "overview_agl": rel(F / "profiles/overview_agl_grib-interp.png"),
+           "overview_plev": rel(F / "profiles/overview_plev_grib-interp.png"),
            "lead": rel(F / "lead_dependence_interp.png"),
-           "map_t": rel(F / "maps/map_bias_grib3km-interp_temp_c.png"),
-           "map_td": rel(F / "maps/map_bias_grib3km-interp_dwpt_c.png"),
+           "map_t": rel(F / "maps/map_bias_grib-interp_temp_c.png"),
+           "map_td": rel(F / "maps/map_bias_grib-interp_dwpt_c.png"),
            "pairdiff": rel(F / "five/five_pairdiff_agl_L24.png"), "spread": rel(F / "five/five_spread_vs_error.png"),
            "bestrank": rel(F / "five/five_bestrank.png"), "bk": rel(F / "five/bufkit_vs_grib_L24.png"),
-           "scatter24": rel(F / "derived/scatter_grib3km-interp_L24.png"),
-           "scatter72": rel(F / "derived/scatter_grib3km-interp_L72.png"),
-           "derived_lead": rel(F / "derived/bias_vs_lead.png")}
+           "scatter24": rel(F / "derived/scatter_grib-interp_L24.png"),
+           "scatter72": rel(F / "derived/scatter_grib-interp_L72.png"),
+           "derived_lead": [rel(F / f"derived/bias_vs_lead_{k}.png") for k, _ in CAPE_KEYS],
+           "regime": [rel(F / f"regime/regime_{n}_grib-interp.png")
+                      for n in ("sfc_temp", "mixr_01", "wspd_5_10", "mlcape")]}
     ctx["fig"] = fig
 
     # ---------------- layer table (GRIB interp, featured leads)
-    gi = g_all[(g_all.source == "grib3km") & (g_all.point == "interp")]
+    gi = g_all[(g_all.source == "grib") & (g_all.point == "interp")]
     rows = []
     for v, lay in KEY_CELLS:
         r = {"variable": f"{SHORT[v]} {lay} ({UNIT[v]})"}
@@ -154,15 +165,16 @@ def main():
                          f"{r.bias:+.2f} {UNIT[r.variable]} [{r.ci_lo:+.2f}, {r.ci_hi:+.2f}], n={int(r.n)} "
                          f"soundings (n_eff≈{r.n_eff:.0f}).")
     ds_p = T / "derived_stats.csv"
+    obs_ml = CAPE_KEYS[0][0]
     ds = pd.read_csv(ds_p) if ds_p.exists() else pd.DataFrame()
     for L in (24, 72):
         for p in ("mlcape", "sbcape"):
-            r = ds[(ds.source == "grib3km") & (ds.point == "interp") & (ds.lead_h == L) & (ds.subset == "preconv")
+            r = ds[(ds.source == "grib") & (ds.point == "interp") & (ds.lead_h == L) & (ds.subset == obs_ml)
                    & (ds.param == p)] if len(ds) else []
             if len(r):
                 r = r.iloc[0]
                 ci = f" [{r.ci_lo:+.0f}, {r.ci_hi:+.0f}]" if np.isfinite(r.ci_lo) else " (CI n/a: <10 days)"
-                lines.append(f"* Preconvective subset (obs MLCAPE ≥ 500 J/kg), {L} h: {p.upper()} bias "
+                lines.append(f"* Preconvective subset ({CAPE_KEYS[0][1]}), {L} h: {p.upper()} bias "
                              f"{r.bias:+.0f} J/kg{ci} "
                              f"({r.pct_bias_rel:+.0f}% of the observed mean), under-forecast in {r.pct_under:.0f}% "
                              f"of n={int(r.n)} cases (Wilcoxon p={r.p_wilcoxon:.2g}).")
@@ -177,7 +189,7 @@ def main():
     rows = []
     for v, lay in [("temp_c", "0-1km"), ("dwpt_c", "0-1km"), ("temp_c", "500hPa"), ("wspd_ms", "250hPa")]:
         r = {"variable": f"{SHORT[v]} {lay}"}
-        for L in cfg["model"]["leads_grib"]:
+        for L in cfg["model"]["grib"]["leads"]:
             c = pick(gi, variable=v, layer_name=lay, lead_h=L)
             r[f"{L} h"] = "" if c is None else f"{c.bias:+.2f}{sig_mark(c)} / {c.mae:.2f}"
         rows.append(r)
@@ -187,14 +199,15 @@ def main():
     st_cells = [("temp_c", "0-1km"), ("dwpt_c", "0-1km"), ("mixr_gkg", "0-1km"), ("temp_c", "500hPa"),
                 ("dwpt_c", "700hPa"), ("wspd_ms", "250hPa")]
     titles = {"hour": "Launch-hour class (D-413)", "month": "Month (short record; see Limitations)",
-              "phase": "Model phase by initialisation time (parallel vs prod, D-002)",
+              "phase": "Model phase by initialisation time (" + " vs ".join(p["name"] for p in cfg["model_phases"])
+                       + ", D-002)",
               "regime": "Observed regime (D-006, D-411)", "qc": "RAOB QC: pass vs all vs failed (D-007)",
               "conv": "Model convective flag (D-410)"}
     strata_tables = []
     for s, title in titles.items():
         parts = []
         for L in (24, 72):
-            d = ls[(ls.stratum.isin([s, "all"])) & (ls.source == "grib3km") & (ls.point == "interp") & (ls.lead_h == L)]
+            d = ls[(ls.stratum.isin([s, "all"])) & (ls.source == "grib") & (ls.point == "interp") & (ls.lead_h == L)]
             if d.empty:
                 continue
             vals = [("all", "all")] + [(s, v) for v in sorted(d[d.stratum == s]["value"].unique())]
@@ -209,7 +222,7 @@ def main():
                     r[f"{SHORT[v]} {lay}"] = "" if c is None else f"{c.bias:+.2f}{sig_mark(c)} (n={int(c.n)})"
                 rows.append(r)
             parts.append(f"*{L} h:*\n\n" + md(pd.DataFrame(rows)))
-        figp = F / "strata" / f"strata_{s}_agl_grib3km-interp_L24.png"
+        figp = F / "strata" / f"strata_{s}_agl_grib-interp_L24.png"
         txt = ""
         if s == "month":
             txt = ("With a record of only a few months, a month-to-month difference cannot be separated from the "
@@ -222,7 +235,7 @@ def main():
     # D-011 sensitivity table: BUFKIT with and without the 'fair' sites
     rows = []
     for L in (24, 72):
-        d = ls[(ls.source == "bufkit_aws") & (ls.point == "nearest") & (ls.lead_h == L)]
+        d = ls[(ls.source == "bufkit") & (ls.point == "nearest") & (ls.lead_h == L)]
         for sname, val, lab in (("all", "all", "BUFKIT, poor sites excluded"),
                                 ("bkmap", "good_only", "BUFKIT, fair sites also excluded")):
             dd = d[(d.stratum == sname) & (d["value"] == val)]
@@ -244,7 +257,7 @@ def main():
     bp_p = T / "breakpoint_tests.csv"
     bp = pd.read_csv(bp_p) if bp_p.exists() and bp_p.stat().st_size > 2 else pd.DataFrame()
     if len(bp):
-        b = bp[(bp.source == "grib3km") & (bp.point == "interp") & bp.lead_h.isin([24, 72]) &
+        b = bp[(bp.source == "grib") & (bp.point == "interp") & bp.lead_h.isin([24, 72]) &
                bp.layer_name.isin(["0-1km", "850hPa", "500hPa", "250hPa"]) &
                bp.variable.isin(["temp_c", "dwpt_c", "wspd_ms"])].copy()
         b["diff [CI]"] = [f"{r['diff']:+.2f} [{r.diff_ci_lo:+.2f}, {r.diff_ci_hi:+.2f}]{'*' if r.sig_boot else ''}"
@@ -268,7 +281,7 @@ def main():
     sp = W / "station_layer_stats.parquet"
     if sp.exists():
         stn = pd.read_parquet(sp)
-        s = stn[(stn.source == "grib3km") & (stn.point == "interp") & (stn.n >= 20)]
+        s = stn[(stn.source == "grib") & (stn.point == "interp") & (stn.n >= 20)]
         rows = []
         for v in ("temp_c", "dwpt_c", "mixr_gkg", "wspd_ms"):
             for lay in ("0-1km", "850hPa", "500hPa", "250hPa"):
@@ -282,7 +295,7 @@ def main():
                                  "median station bias": round(float(d.bias.median()), 2)})
         ctx["tbl_map_counts"] = ("*Table: stations with a significant (Wilcoxon p < 0.05) layer bias, GRIB interp.*"
                                  "\n\n" + md(pd.DataFrame(rows))) if rows else ""
-        ctx["map_text"] = ("Stations with fewer than 20 QC-pass soundings in a cell are drawn as hollow markers and "
+        ctx["map_text"] = ("Stations with fewer than 20 QC-pass soundings in a cell are drawn as grey \u00d7 markers (bias not shown) and "
                            "are excluded from the count table." +
                            ("" if rows else " No station has 20 soundings yet."))
     else:
@@ -341,7 +354,7 @@ def main():
         t = b2.pivot_table(index=["lead_h", "variable", "level"], columns="series", values="bias").reset_index()
         ctx["tbl_bk"] = "*Table: bias of each estimate (and mean |e_BUFKIT| − |e_GRIB nearest|) on identical samples.*" \
                         "\n\n" + md(t.round(3))
-        bm = pd.read_csv(project_path("config/bufkit_station_map.csv"))
+        bm = pd.read_csv(project_path(cfg["paths"]["station_map"]))
         bm = bm[bm.role == "primary"]
         ctx["bk_text"] = (f"The BUFKIT point is a native-grid column at a median {bm.dist_km.median():.1f} km "
                           f"(max {bm.dist_km.max():.0f} km) from the RAOB, and its profile is interpolated from "
@@ -354,25 +367,44 @@ def main():
 
     # ---------------- derived
     if len(ds):
-        d2 = ds[(ds.source == "grib3km") & (ds.point == "interp") & ds.lead_h.isin([24, 72]) &
+        d2 = ds[(ds.source == "grib") & (ds.point == "interp") & ds.lead_h.isin([24, 72]) &
                 ds.param.isin(["sbcape", "mlcape", "mucape", "mlcin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm",
                                "shear_0_6km_ms", "srh_0_1km_m2s2"])].copy()
         d2["bias [CI]"] = [f"{r.bias:+.3g} [{r.ci_lo:+.3g}, {r.ci_hi:+.3g}]" if np.isfinite(r.ci_lo) else f"{r.bias:+.3g}"
                            for _, r in d2.iterrows()]
         d2["p_wilcoxon"] = [f"{x:.2g}" for x in d2.p_wilcoxon]
         d2["pct_under"] = d2.pct_under.round(0)
+        d2 = d2[d2.subset.isin(["all", obs_ml])]
         ctx["tbl_derived"] = md(d2[["lead_h", "subset", "param", "n", "mean_obs", "mean_fcst", "bias [CI]", "mae",
                                     "r", "pct_under", "p_wilcoxon"]].round(3))
         ctx["derived_text"] = ("Laflin (2013) found RAP 6–12 h forecasts under-predicting SBCAPE in about 82% of "
                                "preconvective cases, with a boundary-layer dry bias. The table repeats that "
-                               "comparison for the RRFS (GRIB interp; QC-pass RAOBs without a suspect surface "
+                               f"comparison for the {MODEL_NAME} (GRIB interp; QC-pass RAOBs without a suspect surface "
                                "pressure). `pct_under` is the share of cases the model under-forecasts.")
+        # D-014: CAPE bias under each convective-environment selection
+        d3 = ds[(ds.source == "grib") & (ds.point == "interp") & ds.lead_h.isin([24, 72]) &
+                ds.param.isin(["mlcape", "mucape"]) & ds.subset.isin(["all"] + [k for k, _ in CAPE_KEYS])].copy()
+        lab = dict(CAPE_KEYS, all="all soundings")
+        d3["selected on"] = d3.subset.map(lab)
+        d3["bias [CI]"] = [f"{r.bias:+.0f} [{r.ci_lo:+.0f}, {r.ci_hi:+.0f}]" if np.isfinite(r.ci_lo)
+                           else f"{r.bias:+.0f}" for _, r in d3.iterrows()]
+        d3["pct_under"] = d3.pct_under.round(0)
+        d3 = d3.sort_values(["param", "lead_h"], kind="stable")
+        ctx["tbl_cape_subsets"] = md(d3[["param", "lead_h", "selected on", "n", "mean_obs", "mean_fcst",
+                                         "bias [CI]", "pct_under"]].round(0))
+        ctx["cape_subsets_text"] = (
+            "The same CAPE biases under six definitions of a convective environment, each selected on a "
+            "different CAPE. Selecting on the observed value pushes the bias negative by itself, and selecting "
+            "on the forecast pushes it positive (regression to the mean), so a real model bias is one that "
+            "survives both: e.g. a negative bias that remains when the sample is chosen on the forecast. "
+            "MUCAPE selections include elevated-instability environments that MLCAPE misses. One figure per "
+            "selection follows (all soundings vs the subset).")
     else:
-        ctx["tbl_derived"] = ctx["derived_text"] = ""
+        ctx["tbl_derived"] = ctx["derived_text"] = ctx["tbl_cape_subsets"] = ctx["cape_subsets_text"] = ""
 
     # ---------------- f000
     sb = pd.read_parquet(W / "stats_base.parquet", filters=[("lead_h", "==", 0)])
-    sb = sb[(sb.source == "bufkit_aws") & (sb.vtype == "plev") & (sb.n >= 10)]
+    sb = sb[(sb.source == "bufkit") & (sb.vtype == "plev") & (sb.n >= 10)]
     if len(sb):
         sb = sb.assign(abs_bias=np.abs(sb.bias))
         t = sb.groupby("variable", observed=True).agg(**{"mean abs(bias) over levels": ("abs_bias", "mean"),
@@ -407,7 +439,7 @@ def main():
 
     env = Environment(loader=FileSystemLoader(str(HERE / "templates")), keep_trailing_newline=True)
     out = env.get_template("report.md.j2").render(**ctx)
-    dest = P["report"] / "RRFS_verification_report.md"
+    dest = P["report_file"]
     dest.write_text(out)
     print(f"[build_report] {dest} ({len(out.splitlines())} lines; preliminary={ctx['preliminary']})")
 

@@ -1,11 +1,11 @@
-"""Fetch and parse IEM BUFKIT text files (rrfs_{sid}.buf) into the same schema as decode_aws.py.
+"""Fetch and parse IEM BUFKIT text files (<prefix>_{sid}.buf; RRFS: rrfs_{sid}.buf) into the same schema as decode_aws.py.
 
 Used for cross-validation of the AWS BUFR decoder (D-200).  IEM file name = lower-case BUFR RPID
 (e.g. 723570 'OUN' -> rrfs_oun.buf; 725620 'KLBF' -> rrfs_klbf.buf).
 
   python scripts/bufkit/iem_buf.py --cycle 2026120100 --sids oun klbf
 
-Raw files: data/raw/bufkit/iem/YYYYMMDDHH/rrfs_{sid}.buf
+Raw files: <bufkit_raw_dir>/iem/YYYYMMDDHH/<prefix>_{sid}.buf (prefix = profile bufkit.iem_file_prefix)
 """
 from __future__ import annotations
 
@@ -20,19 +20,19 @@ import pandas as pd
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.config import load_config, project_path  # noqa: E402
+from common.config import load_config, mpath  # noqa: E402
 
-IEM_DIR = project_path("data/raw/bufkit/iem")
+IEM_DIR = mpath("bufkit_raw_dir") / "iem"
 MISSING = -9999.0
 
 
 def fetch(cycle: str, sid: str, cfg: dict | None = None) -> Path | None:
     cfg = cfg or load_config()
-    out = IEM_DIR / cycle / f"rrfs_{sid}.buf"
+    out = IEM_DIR / cycle / f"{cfg['model']['bufkit']['iem_file_prefix']}_{sid}.buf"
     if out.exists() and out.stat().st_size > 0:
         return out
     c = datetime.strptime(cycle, "%Y%m%d%H")
-    url = cfg["model"]["iem_bufkit_url"].format(Y=f"{c:%Y}", m=f"{c:%m}", d=f"{c:%d}", H=f"{c:%H}", sid=sid)
+    url = cfg["model"]["bufkit"]["iem_url_template"].format(Y=f"{c:%Y}", m=f"{c:%m}", d=f"{c:%d}", H=f"{c:%H}", sid=sid)
     r = requests.get(url, timeout=120)
     if r.status_code != 200:
         return None

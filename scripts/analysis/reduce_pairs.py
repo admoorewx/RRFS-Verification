@@ -1,4 +1,4 @@
-"""Stage 4a: one streaming pass over data/processed/pairs/errors_{agl,plev} -> compact sufficient statistics.
+"""Stage 4a: one streaming pass over <pairs_dir>/errors_{agl,plev} -> compact sufficient statistics.
 
 The long error tables hold ~10^9 rows for the full period (D-407), far more than fits in memory (7 GB machine). This
 script reads one valid-date partition at a time, one column at a time, and accumulates (D-500):
@@ -35,12 +35,13 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
-from an_common import (AGL_LEVELS, ANALYSIS_VERSION, BUFKIT_LEADS_MAX, FEATURED_LEADS, GRIB_LEADS,
+from an_common import (PHASE_NAMES, AGL_LEVELS, ANALYSIS_VERSION, BUFKIT_LEADS_MAX, FEATURED_LEADS, GRIB_LEADS,
                        GRIB_POINTS, LAYER_MIN_FRAC, LAYERS, NHIST, NVL, PLEV_LUT, VAR_RES, VARS_AGL,
                        VARS_PLEV, VL, VL_OFF_AGL, VL_OFF_PLEV, hist_bin, load_config, parse_args_common,
-                       paths, save_json)
+                       paths, project_path, save_json)
+from scripts.common.model import canon_source  # noqa: E402  (an_common puts the project root on sys.path)
 
-SRC = ["grib3km", "bufkit_aws", "bufkit_aws_tm"]
+SRC = ["grib", "bufkit", "bufkit_tm"]
 PT = ["near1", "near2", "near3", "near4", "interp", "best4", "spread4", "nearest"]
 CORNERS = ["c00", "c10", "c01", "c11"]
 HOURS = ["00", "12", "18", "other"]
@@ -48,7 +49,7 @@ MAPQ = ["good", "fair", "poor", "grid"]             # BUFKIT point-to-RAOB map q
 REGIMES = ["preconv", "weak_preconv", "dry_postfrontal", "stable_sbi", "other", "unknown"]
 NL = BUFKIT_LEADS_MAX + 1
 BKG_LEADS = [L for L in GRIB_LEADS if L % 6 == 0]          # leads where BUFKIT and GRIB both exist
-LAYER_BK_LEADS = [0, 6, 12, 18, 24, 36, 48, 60, 72, 84]
+LAYER_BK_LEADS = [L for L in (0, 6, 12, 18, 24, 36, 48, 60, 72, 84) if L <= BUFKIT_LEADS_MAX]
 SPREAD_EDGES_UNITS = np.array([2, 5, 10, 20, 30, 50, 75, 100, 150, 250], float)   # x VAR_RES
 NSPREAD = len(SPREAD_EDGES_UNITS) + 1
 AGL_LAYERS = [x for x in LAYERS if x[1] == "agl"]
@@ -93,16 +94,16 @@ LAYER_NLEV = np.array([len([z for z in AGL_LEVELS if (lo <= z <= hi if k == 0 el
 
 # --------------------------------------------------------------------------- families
 def build_families(months, segments):
-    pl_base = [("grib3km", p, L) for p in GRIB_POINTS for L in GRIB_LEADS] + \
-              [("bufkit_aws", "nearest", L) for L in range(NL)] + \
-              [("bufkit_aws_tm", "nearest", L) for L in range(1, NL)]
-    pl_str = [("grib3km", p, L) for p in ("interp", "near1") for L in GRIB_LEADS] + \
-             [("bufkit_aws", "nearest", L) for L in FEATURED_LEADS]
+    pl_base = [("grib", p, L) for p in GRIB_POINTS for L in GRIB_LEADS] + \
+              [("bufkit", "nearest", L) for L in range(NL)] + \
+              [("bufkit_tm", "nearest", L) for L in range(1, NL)]
+    pl_str = [("grib", p, L) for p in ("interp", "near1") for L in GRIB_LEADS] + \
+             [("bufkit", "nearest", L) for L in FEATURED_LEADS]
     strata = [("all", "all")] + [("hour", h) for h in HOURS] + [("month", m) for m in months] + \
-             [("phase", p) for p in ("parallel", "prod")] + [("segment", s) for s in segments] + \
+             [("phase", p) for p in PHASE_NAMES] + [("segment", s) for s in segments] + \
              [("regime", r) for r in REGIMES] + [("qc", "all"), ("qc", "fail")] + \
              [("conv", "off"), ("conv", "on")] + [("bkmap", "good_only")]
-    pl_conv = [("grib3km", p, L) for p in GRIB_POINTS for L in GRIB_LEADS]
+    pl_conv = [("grib", p, L) for p in GRIB_POINTS for L in GRIB_LEADS]
     fam = {
         "base": {"dims": [("pl", pl_base), ("vl", VL)]},
         "strata": {"dims": [("stratum", strata), ("pl", pl_str), ("vl", VL)]},
@@ -217,7 +218,7 @@ def process_day(job):
         for d in (d for f in files.get(vtype, []) for d in iter_lead_slices(f)):
             wmo = d["wmo"].astype(np.int64); nt = d["nominal_time"]; it = d["init_time"]
             lead = d["lead_h"].astype(np.int64); level = d["level"].astype(np.int64)
-            src = recode(d["source"], SRC)
+            src = recode((d["source"][0], canon_source(d["source"][1])), SRC)   # legacy IDs (D-016)
             pt_raw = recode(d["point"], CORNERS + PT)       # 0..3 corners, then PT codes + 4
             var = recode(d["variable"], VAR_ALL)
             hour = recode(d["hour_class"], HOURS)
@@ -249,7 +250,7 @@ def process_day(job):
             srcc, ptc = np.maximum(src, 0), np.maximum(pt, 0)
             # phase / breakpoint segment from the INIT time (the model that made the forecast)
             seg = np.searchsorted(ctx["bp_ns"], it, side="right")
-            phase = (it >= ctx["prod_ns"]).astype(np.int64)
+            phase = np.searchsorted(ctx["phase_ns"][1:], it, side="right").astype(np.int64)   # profile phases
 
             # ---- base (qc_pass)
             pli = luts["base"][srcc, ptc, lead_c]
@@ -269,7 +270,7 @@ def process_day(job):
             add_str(qc & (hour >= 0), np.array([sidx[("hour", h)] for h in HOURS] + [-1])[hour])
             mo = s_month[snd]
             add_str(qc & (mo >= 0), np.array([sidx[("month", m)] for m in ctx["months"]] + [-1])[mo])
-            add_str(qc, np.array([sidx[("phase", "parallel")], sidx[("phase", "prod")]])[phase])
+            add_str(qc, np.array([sidx[("phase", p)] for p in PHASE_NAMES])[phase])
             add_str(qc, np.array([sidx[("segment", s)] for s in ctx["segments"]])[seg])
             add_str(qc, np.array([sidx[("regime", r)] for r in REGIMES])[s_reg[snd]])
             add_str(np.ones(len(err), bool), np.full(len(err), sidx[("qc", "all")]))
@@ -398,7 +399,7 @@ def main():
     bps = [pd.Timestamp(b) for b in cfg["breakpoints_to_test"]]
     segments = [f"S{i+1}" for i in range(len(bps) + 1)]
     fam = build_families(months, segments)
-    prod_start = [p for p in cfg["model_phases"] if p["name"] == "prod"][0]["start"]
+    phase_ns = np.array([pd.Timestamp(p["start"], tz="UTC").value for p in cfg["model_phases"]], np.int64)
 
     # regimes (observed-sounding classification, D-006/D-411)
     rp = P["pairs"] / "regimes.parquet"
@@ -409,14 +410,14 @@ def main():
                         "regime_code": reg.regime.map({r: i for i, r in enumerate(REGIMES)})
                         .fillna(REGIMES.index("unknown")).astype(np.int64)}).drop_duplicates(["wmo", "nt"])
     # corner distance ranks
-    gp = pd.read_csv(Path(cfg["project_root"]) / "data/processed/grib/station_gridpoints.csv")
+    gp = pd.read_csv(project_path(cfg["grib"]["out_dir"]) / "station_gridpoints.csv")
     gp = gp[gp.point.isin(CORNERS)].drop_duplicates(["wmo", "point"], keep="last")
     rank = {}
     for w, g in gp.groupby("wmo"):
         g = g.set_index("point").reindex(CORNERS)
         rank[int(w)] = list(np.argsort(np.argsort(g.dist_km.to_numpy(), kind="stable"), kind="stable"))
-    layer_pl = [("grib3km", p, L) for p in ("near1", "interp", "best4") for L in GRIB_LEADS] + \
-               [("bufkit_aws", "nearest", L) for L in LAYER_BK_LEADS]
+    layer_pl = [("grib", p, L) for p in ("near1", "interp", "best4") for L in GRIB_LEADS] + \
+               [("bufkit", "nearest", L) for L in LAYER_BK_LEADS]
     strata = fam["strata"]["dims"][0][1]
     grib_lead_idx = np.full(NL, -1, np.int64); grib_lead_idx[GRIB_LEADS] = np.arange(len(GRIB_LEADS))
     bkg_lead_idx = np.full(NL, -1, np.int64); bkg_lead_idx[BKG_LEADS] = np.arange(len(BKG_LEADS))
@@ -424,7 +425,7 @@ def main():
                    {"conv5": pl_lut(fam["conv5"]["dims"][1][1])},
            "regimes": reg, "rank": rank, "months": months, "segments": segments,
            "bp_ns": np.array([b.value for b in bps], np.int64),
-           "prod_ns": pd.Timestamp(prod_start, tz="UTC").value,
+           "phase_ns": phase_ns,
            "sidx": {s: i for i, s in enumerate(strata)}, "grib_lead_idx": grib_lead_idx,
            "bkg_lead_idx": bkg_lead_idx, "layer_pl": layer_pl, "layer_sel": pl_lut(layer_pl), "work": work}
 
@@ -462,7 +463,7 @@ def main():
     np.save(work / "spread.npy", spread); np.save(work / "bestrank.npy", bestrank)
     meta = {"version": ANALYSIS_VERSION, "pairs_dir": str(P["pairs"]), "dates": dlist,
             "first_date": dlist[0], "last_date": dlist[-1], "n_dates": len(dlist), "months": months,
-            "segments": segments, "breakpoints": [str(b) for b in bps], "prod_start": prod_start,
+            "segments": segments, "breakpoints": [str(b) for b in bps], "phases": cfg["model_phases"],
             "families": {k: {"dims": [(n, [list(x) if isinstance(x, tuple) else x for x in lab])
                                       for n, lab in f["dims"] if n != "vl"], "shape": f["shape"]}
                          for k, f in fam.items()},

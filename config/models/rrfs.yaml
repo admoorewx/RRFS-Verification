@@ -1,0 +1,119 @@
+# Model profile: RRFS (operational, AWS noaa-rrfs-ops-pds, 2026).
+#
+# Everything specific to the forecast model under test lives in a profile like this one; config/config.yaml holds
+# only model-independent settings and names the active profile (model_profile, or env VERIF_MODEL). To verify
+# another model, copy this file to config/models/<id>.yaml, change the values, and run the pipeline with
+# VERIF_MODEL=<id>. See config/models/README.md for the checklist (logbook D-016).
+
+id: rrfs                                  # short id: data/output folders, file names
+name: RRFS                                # display name: figures, report
+long_name: Rapid Refresh Forecast System (RRFS)
+
+# Model versions in the study period, tagged by INITIALISATION time (D-002, D-506)
+phases:
+  - {name: parallel, start: "2026-08-11", end: "2026-10-13"}
+  - {name: prod,     start: "2026-10-14", end: null}
+breakpoints_to_test: ["2026-10-14T12:00:00Z", "2026-11-03T12:00:00Z"]
+
+# Output grid (Lambert conformal, GRIB2 template 3.30). Used by the obs stage to keep only RAOB sites inside the
+# model domain; the GRIB stage reads the full grid from the files and checks it against these values.
+# Read from rrfs.20261201/00/rrfs.t00z.prslev.3km.f000.conus.grib2 on 2026-12-07 (same grid as the HRRR CONUS).
+grid:
+  type: lambert_conformal
+  nx: 1799
+  ny: 1059
+  dx_m: 3000.0
+  lad: 38.5
+  latin1: 38.5
+  latin2: 38.5
+  lov: -97.5
+  la1: 21.1381
+  lo1: -122.72
+  earth_radius_m: 6371229.0
+
+grib:
+  enabled: true
+  label: GRIB 3 km                        # figure/report label for this source
+  base_url: https://noaa-rrfs-ops-pds.s3.amazonaws.com
+  registry_url: https://registry.opendata.aws/noaa-rrfs-ops/
+  # Python format string; fields: init (datetime), lead (int h), product (from products below)
+  key_template: "rrfs.{init:%Y%m%d}/{init:%H}/rrfs.t{init:%H}z.{product}.3km.f{lead:03d}.conus.grib2"
+  products: {plev: prslev, sfc: 2dfld}    # pressure-level file, surface/2-D file
+  index: idx_or_scan                      # use the .idx sidecar; scan GRIB headers when it is missing
+  plev_vars: [HGT, TMP, SPFH, UGRD, VGRD] # Td derived from SPFH (D-302)
+  wind_grid_relative: true                # rotate u/v to earth-relative (checked per message, D-304)
+  leads: [3, 6, 12, 24, 36, 48, 72]       # verification leads (h); 1 h dropped (D-012)
+  # Which cycles have 3-D (plev) output, and to which lead. Cycles not listed have none (D-012: the off-3-hourly
+  # cycles carry only 2-D subhourly fields).
+  cycles:
+    - {hours: [0, 6, 12, 18], max_lead_h: 84}
+    - {hours: [3, 9, 15, 21], max_lead_h: 18}
+  # 2-D fields: name -> [wgrib2 variable, wgrib2 level, kind]; kind = inst | max1h | acc1h
+  sfc_fields:
+    psfc: [PRES, surface, inst]
+    zsfc: [HGT, surface, inst]
+    t2m: [TMP, 2 m above ground, inst]
+    td2m: [DPT, 2 m above ground, inst]
+    q2m: [SPFH, 2 m above ground, inst]
+    u10: [UGRD, 10 m above ground, inst]
+    v10: [VGRD, 10 m above ground, inst]
+    refc: [REFC, entire atmosphere (considered as a single layer), inst]
+    maxref1km: [MAXREF, 1000 m above ground, max1h]
+    prate: [PRATE, surface, inst]
+    apcp1h: [APCP, surface, acc1h]
+    sbcape: [CAPE, surface, inst]
+    sbcin: [CIN, surface, inst]
+    mlcape: [CAPE, 90-0 mb above ground, inst]
+    mlcin: [CIN, 90-0 mb above ground, inst]
+    mucape: [CAPE, 255-0 mb above ground, inst]
+    mucin: [CIN, 255-0 mb above ground, inst]
+    pwat: [PWAT, entire atmosphere (considered as a single layer), inst]
+    hpbl: [HPBL, surface, inst]
+
+bufkit:
+  enabled: true
+  label: BUFKIT
+  # NCEP BUFR sounding tarball per cycle (members bufr.SSSSSS.YYYYMMDDHH, NCEP DX tables; D-202)
+  base_url: https://noaa-rrfs-ops-pds.s3.amazonaws.com
+  tar_template: "rrfs.{c:%Y%m%d}/{c:%H}/rrfs.t{c:%H}z.bufrsnd.tar.gz"
+  cycle_hours: [0, 6, 12, 18]             # only these cycles carry bufrsnd (D-201)
+  leads: all                              # every hourly lead up to max_lead_h
+  max_lead_h: 84
+  # IEM BUFKIT text archive (validation only); fields Y m d H sid
+  iem_url_template: "https://mtarchive.geol.iastate.edu/{Y}/{m}/{d}/bufkit/{H}/rrfs/rrfs_{sid}.buf"
+  iem_file_prefix: rrfs
+  # Model convective flag from the BUFR point (D-410). RRFS has no convective scheme, so C01M is always 0 and the
+  # flag uses total 1-h precipitation and column omega instead (thresholds in config pairs.conv_flags).
+  convective_precip_populated: false
+
+# Data and output locations. Other profiles can omit this block: the defaults are per-model folders
+# (data/raw/<id>/..., data/processed/<id>/..., outputs/<id>/..., reports/<id>_verification_report.md,
+# config/models/<id>/...). RRFS keeps the layout it was built with, so its existing data stays in place.
+paths:
+  grib_dir: data/processed/grib
+  bufkit_raw_dir: data/raw/bufkit
+  bufkit_dir: data/processed/bufkit
+  bufkit_cycles_dir: data/processed/bufkit/cycles/bufkit_aws
+  bufkit_file_stem: bufkit_aws            # per-valid-date files <stem>.parquet
+  pairs_dir: data/processed/pairs
+  analysis_work_dir: data/processed/analysis
+  outputs_dir: outputs
+  report_file: reports/RRFS_verification_report.md
+  station_map: config/bufkit_station_map.csv
+  bufkit_extra_ids: config/bufkit_extra_ids.csv
+
+# Model-specific report text (Markdown). Generic wording elsewhere in the report uses `name`.
+report:
+  background: |
+    The Rapid Refresh Forecast System (RRFS) is NOAA's 3 km convection-allowing model for 0–84 h forecasts. It has
+    been criticised for producing too many and too intense thunderstorms (Hazardous Weather Testbed 2025, 2026;
+    Potvin et al. 2025, as cited in the project outline). Over-active convection does not by itself mean that the
+    RRFS *environment* forecasts (the temperature, moisture and wind profiles forecasters read from model soundings)
+    are biased. Known biases in earlier guidance have helped forecasters: the NAM's low-level moist bias, for
+    example, and the low-level dry and low-CAPE bias of the RAP in preconvective Plains environments (Laflin 2013;
+    Wigley and Mosier).
+  data_rows: |
+    | RRFS GRIB2 (3 km CONUS, pressure levels) | AWS Open Data `noaa-rrfs-ops-pds` (https://registry.opendata.aws/noaa-rrfs-ops/); byte-range extraction of the 4 surrounding grid points plus the bilinear point (D-300–D-310) | 37 levels 1000–100 hPa every 25 hPa; leads {grib_leads} h (D-003) |
+    | RRFS BUFKIT / BUFR soundings | AWS `rrfs.tHHz.bufrsnd.tar.gz` (00/06/12/18Z cycles only, D-201), decoded in-house (D-202); validated against the IEM BUFKIT archive (https://mtarchive.geol.iastate.edu) | single native-grid column per site, 65 hybrid levels, leads 0–84 h (D-205, D-208) |
+    | Model change history | NWS Service Change Notices SCN 26-48 (and amendments AAA–AAD), SCN 26-89 | Analysis starts 2026-08-12 (D-001); phases and breakpoints from D-002 |
+  data_credit: NOAA RRFS on AWS Open Data (noaa-rrfs-ops-pds); Iowa Environmental Mesonet BUFKIT archive.

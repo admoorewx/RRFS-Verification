@@ -17,7 +17,7 @@ from pathlib import Path
 import requests
 
 BASE = "https://weather.uwyo.edu"
-UA = "rrfs-verif-research/1.0 (python-requests; polite, throttled)"
+UA = "sounding-verif-research/1.0 (python-requests; polite, throttled)"
 
 
 class UWyoClient:

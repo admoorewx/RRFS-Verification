@@ -18,7 +18,7 @@ Run everything with the project env: `PY=~/miniconda3/envs/rrfs_verif/bin/python
 | 3 | `$PY scripts/bufkit/decode_aws.py [--workers 6]` | Decodes the primary points of every archived cycle (cached per cycle), then consolidates the results by valid date. | `data/processed/bufkit/cycles/bufkit_aws/*.parquet`; `data/processed/bufkit/{profiles,surface}/valid_date=YYYY-MM-DD/bufkit_aws.parquet`; `data/processed/bufkit/decode_manifest_bufkit_aws.csv` |
 | 4 | `$PY scripts/bufkit/validate_iem.py --cycles 2026082000 2026120100 --sids oun klbf mpx kslc` | Compares the AWS decode with IEM `.buf` for the same cycle and station, and plots one example. | `outputs/bufkit/validation_iem_vs_aws.csv`, `outputs/bufkit/example_profile_*.png` |
 
-Wanted ids (the keep set) = `config/bufkit_station_map.csv` (primaries + spares) ∪ `config/bufkit_extra_ids.csv`. The extra ids are the nearest BUFR points to 60 other active IGRA2 RAOBs in the domain (D-204).
+Wanted ids (the keep set) = the model's station map (RRFS: `config/bufkit_station_map.csv`; primaries + spares) ∪ its extra ids (RRFS: `config/bufkit_extra_ids.csv`). The extra ids are the nearest BUFR points to 60 other active IGRA2 RAOBs in the domain (D-204).
 
 ## Re-running later to extend the record
 
@@ -40,7 +40,7 @@ Use `--force` on step 3 to rebuild everything (~25 min with 6 workers, plus ~7 m
 ## Output schema
 
 **profiles** (one row per station × init × lead × native level; level 1 = lowest model level, ~12–15 m AGL):
-- Identification and time: `wmo, icao, bufr_id, role, init_time, valid_time, lead_h, source='bufkit_aws', point='nearest'`.
+- Identification and time: `wmo, icao, bufr_id, role, init_time, valid_time, lead_h, source='bufkit' (legacy 'bufkit_aws' in cycles decoded before D-016), point='nearest'`.
 - Model point: `model_lat, model_lon, model_elev_m`. These are the grid-point coordinates and the model terrain height.
 - State: `level, pres_hpa, hght_msl_m, hght_agl_m (above model terrain), temp_c, dwpt_c, u_ms, v_ms (earth-relative)`.
 - Moisture, cloud and motion: `spfh_gkg, omega_pas, cwtr_gkg (cloud water), imxr_gkg (ice), cfrl_pct (layer cloud fraction; missing in RRFS), tke_m2s2`.

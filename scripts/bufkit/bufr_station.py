@@ -1,7 +1,7 @@
-"""Helpers shared by the BUFKIT stage: station catalog of the RRFS bufrsnd tarball and
+"""Helpers shared by the BUFKIT stage: station catalog of the model's BUFR sounding tarball and
 RAOB -> BUFR-point mapping.
 
-The RRFS BUFR sounding files are named ``bufr.SSSSSS.YYYYMMDDHH`` where SSSSSS is the 6-digit NCEP
+The BUFR sounding files (NCEP convention, e.g. RRFS) are named ``bufr.SSSSSS.YYYYMMDDHH`` where SSSSSS is the 6-digit NCEP
 station number (STNM).  For most RAOB sites STNM = WMO*10 (e.g. OUN 72357 -> 723570) but not always
 (BNA has a dedicated point 072327; RIW/TFX/VEF/PSR/LMN have no WMO*10 entry).  The mapping is therefore
 done by distance from the RAOB location to the BUFR header lat/lon, never by ID alone (see D-203).
@@ -18,10 +18,10 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import ncepbufr_dx as nb  # noqa: E402
-from common.config import project_path  # noqa: E402
+from common.config import mpath  # noqa: E402
 
-STATION_MAP = project_path("config/bufkit_station_map.csv")
-CATALOG_DIR = project_path("data/raw/bufkit/aws/catalog")
+STATION_MAP = mpath("station_map")
+CATALOG_DIR = mpath("bufkit_raw_dir") / "aws" / "catalog"
 
 
 def member_id(name: str) -> str | None:
@@ -91,12 +91,12 @@ def build_station_map(stations: pd.DataFrame, catalog: pd.DataFrame, n_spares: i
     return pd.DataFrame(rows)
 
 
-EXTRA_IDS = project_path("config/bufkit_extra_ids.csv")
+EXTRA_IDS = mpath("bufkit_extra_ids")
 
 
 def keep_ids(path: Path = STATION_MAP, extra: Path = EXTRA_IDS) -> set[str]:
     """BUFR ids to archive: every id in the station map (primaries + spares) plus the extra spares
-    (nearest BUFR point to every other IGRA2 RAOB active since 2025 in the RRFS domain; D-204)."""
+    (nearest BUFR point to every other IGRA2 RAOB active since 2025 in the model domain; D-204)."""
     ids = set(pd.read_csv(path, dtype={"bufr_id": str}).bufr_id)
     if Path(extra).exists():
         ids |= set(pd.read_csv(extra, dtype={"bufr_id": str}).bufr_id)

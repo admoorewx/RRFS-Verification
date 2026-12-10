@@ -6,7 +6,7 @@ column). Obs and model profiles go onto the same vertical grids, the stage compu
 derives MetPy sounding parameters for every profile. Decisions are D-400 to D-415 in `logbook/DECISION_LOG.md`.
 
 Python: `~/miniconda3/envs/rrfs_verif/bin/python`. Run from the project root. Settings are in the `pairs:` block of
-`config/config.yaml` (plus `vertical:`, `errors:` and `model_phases:`).
+`config/config.yaml` (plus `vertical:` and `errors:`); model phases come from the model profile.
 
 ## Run / update
 
@@ -53,8 +53,9 @@ hour_class` (+ `valid_date` from the partition).
 - `variable`: `temp_c, dwpt_c, mixr_gkg, u_ms, v_ms, wspd_ms, wdir_deg` (+ `hght_m` on pressure levels).
 - `error` = **model − obs** (sign checked by sanity.py). `wdir_deg` is a circular difference in (−180, 180], set
   only where the obs speed is ≥ `errors.wind_dir_min_speed_kt` (5 kt).
-- `source`: `grib3km`, `bufkit_aws`, `bufkit_aws_tm` (BUFKIT blended in time to the balloon's time at each level,
-  D-405; a sensitivity test, not a separate model).
+- `source`: `grib`, `bufkit`, `bufkit_tm` (BUFKIT blended in time to the balloon's time at each level,
+  D-405; a sensitivity test, not a separate model). Dates paired before D-016 hold the legacy IDs `grib3km`,
+  `bufkit_aws`, `bufkit_aws_tm`; map them with `scripts.common.model.canon_source` when reading.
 - `point` / `estimate_type`:
   - `c00..c11`, `interp` and BUFKIT `nearest` are `model`.
   - `best4` is `oracle`: per level, the corner with the smallest |error|. **This is an optimistic oracle that uses the

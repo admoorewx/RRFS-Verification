@@ -29,7 +29,8 @@ No state needs to be kept, and adding data or changing a threshold is just a re-
 | 5 | `fig_maps.py` | `figures/maps/map_bias_<source>-<point>_<var>.png` (layers × leads 12/24/48/72), `map_stations_sample_size.png` |
 | 6 | `fig_five.py` | `figures/five/` (MAE by point, paired nearest-vs-X differences by convective flag, spread vs error, best corner, BUFKIT vs GRIB); `tables/five_*.csv`, `bufkit_vs_grib_summary.csv` |
 | 7 | `fig_derived.py` | `figures/derived/` (Laflin-style scatter, bias vs lead), `tables/derived_stats.csv` |
-| 8 | `build_report.py` | `reports/RRFS_verification_report.md`, rendered from `templates/report.md.j2` |
+| 8 | `fig_regime_bins.py` | `figures/regime/regime_<analysis>_<source>-<point>.png` (bias binned on the observed and on the forecast value of surface T, 0-1 km w, 5-10 km wind, MLCAPE; D-015), `tables/regime_bin_stats.csv`, `work/regime_soundings.parquet` |
+| 9 | `build_report.py` | `reports/RRFS_verification_report.md`, rendered from `templates/report.md.j2` |
 
 `an_common.py` holds the shared universe (variables, levels, layers, leads), the chart style and the two statistical
 engines.
@@ -53,7 +54,7 @@ engines.
 import pandas as pd
 st = pd.read_parquet("data/processed/analysis/stats_base.parquet")      # one row per source/point/lead/level/var
 ls = pd.read_parquet("data/processed/analysis/layer_stats.parquet")     # per-sounding layer means by stratum
-st.query("source=='grib3km' and point=='interp' and lead_h==72 and vtype=='agl' and variable=='dwpt_c'")
+st.query("source=='grib' and point=='interp' and lead_h==72 and vtype=='agl' and variable=='dwpt_c'")
 ```
 Columns: `n, bias, mae, rmse, sd, p_wilcoxon, ci_lo, ci_hi, se_boot, n_days, n_eff, sig_wilcoxon, sig_boot`
 (+ `sig_both` in the dense families).

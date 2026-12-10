@@ -1,6 +1,6 @@
 #!/usr/bin/env python
-"""Pair observed RAOBs with every RRFS forecast profile valid at their nominal time; compute errors and
-derived parameters. Phase 3 of the RRFS sounding verification (decisions D-400..D-4NN in logbook/DECISION_LOG.md).
+"""Pair observed RAOBs with every forecast profile of the model under test valid at their nominal time; compute
+errors and derived parameters. Phase 3 of the sounding verification (decisions D-400..D-4NN in logbook/DECISION_LOG.md).
 
 Steps (all incremental, all idempotent):
   1. obs cache    : every RAOB (QC'd or not) -> common 100-m AGL grid + standard pressure levels + MetPy
@@ -36,7 +36,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.common.config import load_config, project_path  # noqa: E402
+from scripts.common import model as M  # noqa: E402
+from scripts.common.config import load_config, mpath, project_path  # noqa: E402
 from scripts.common import thermo  # noqa: E402
 from scripts.common.vertical import interp_nogap, monotonic_mask  # noqa: E402
 from scripts.pair import derived as dmod  # noqa: E402
@@ -51,12 +52,17 @@ I_P = I_Z = 0
 I_T, I_TD, I_W, I_U, I_V, I_TS = 1, 2, 3, 4, 5, 6
 CORNERS = ["c00", "c10", "c01", "c11"]
 
-SOURCES = ["bufkit_aws", "bufkit_aws_tm", "grib3km"]
+# Generic source IDs (D-016). Dates paired before D-016 hold the legacy IDs (bufkit_aws, bufkit_aws_tm, grib3km);
+# readers map them with common.model.canon_source. CODE_VERSION was deliberately not bumped for the renaming, so
+# those dates are not re-paired.
+SOURCES = [M.BUFKIT, M.BUFKIT_TM, M.GRIB]
 POINTS = ["nearest", "c00", "c10", "c01", "c11", "interp", "best4", "spread4"]
 EST_TYPES = ["model", "oracle", "spread"]
 VARS_AGL = ["temp_c", "dwpt_c", "mixr_gkg", "u_ms", "v_ms", "wspd_ms", "wdir_deg"]
 VARS_PLEV = VARS_AGL + ["hght_m"]
-PHASES = ["parallel", "prod", "unknown"]
+def phase_names(cfg) -> list[str]:
+    """Phase categories: the profile's model phases in order, plus 'unknown' (RRFS: parallel, prod, unknown)."""
+    return [p["name"] for p in cfg.get("model_phases", [])] + ["unknown"]
 MAPQ = ["good", "fair", "poor", "grid"]
 HOUR_CLASSES = ["00", "12", "18", "other"]   # D-010 / D-413
 
@@ -309,7 +315,7 @@ def load_obs_cache(out: Path):
 # ------------------------------------------------------------------------------------- model inputs
 def list_grib(cfg):
     gdir = project_path(cfg["grib"]["out_dir"])
-    leads = set(int(x) for x in cfg["model"]["leads_grib"])
+    leads = set(int(x) for x in cfg["model"]["grib"]["leads"])
     rows = []
     for f in gdir.glob("profiles/valid_month=*/prof_*_f*.parquet"):
         stem = f.stem  # prof_YYYYMMDDHH_fLLL
@@ -327,7 +333,7 @@ def list_grib(cfg):
 
 
 def list_bufkit(cfg):
-    bdir = project_path("data/processed/bufkit/cycles/bufkit_aws")
+    bdir = mpath("bufkit_cycles_dir")
     rows = []
     for f in bdir.glob("*.profiles.parquet"):
         cyc = f.name.split(".")[0]
@@ -341,7 +347,11 @@ def list_bufkit(cfg):
 
 
 def station_tables(cfg, out: Path):
-    bm = pd.read_csv(project_path("config/bufkit_station_map.csv"))
+    smap = mpath("station_map")
+    if not smap.exists():                     # model without BUFKIT (profile bufkit.enabled: false)
+        bm = pd.DataFrame(columns=["role", "wmo", "map_quality", "dist_km"])
+    else:
+        bm = pd.read_csv(smap)
     bm = bm[bm.role == "primary"]
     bk = {int(r.wmo): (str(r.map_quality), float(r.dist_km)) for r in bm.itertuples()}
     gp = pd.read_csv(project_path(cfg["grib"]["out_dir"]) / "station_gridpoints.csv")
@@ -372,7 +382,7 @@ def load_grib_for(files: pd.DataFrame, need: dict):
             g = g[~g.below_ground]
             s = sf.loc[(wmo, point)] if (not sf.empty and (wmo, point) in sf.index) else None
             sfc = {}
-            meta = dict(wmo=int(wmo), source="grib3km", point=point, init_ns=r.init_ns, lead=int(r.lead),
+            meta = dict(wmo=int(wmo), source=M.GRIB, point=point, init_ns=r.init_ns, lead=int(r.lead),
                         valid_ns=r.valid_ns, is_nearest=bool(g.is_nearest.iloc[0]) if len(g) else False,
                         model_elev_m=float(df.loc[g.index, "model_elev_m"].iloc[0]) if len(g) else np.nan)
             if s is not None:
@@ -427,7 +437,7 @@ def load_bufkit_for(files: pd.DataFrame, need: dict, with_prev: bool):
             s = sf.loc[(wmo, vns)] if (wmo, vns) in sf.index else None
             if isinstance(s, pd.DataFrame):
                 s = s.iloc[0]
-            meta = dict(wmo=int(wmo), source="bufkit_aws", point="nearest", init_ns=r.init_ns,
+            meta = dict(wmo=int(wmo), source=M.BUFKIT, point="nearest", init_ns=r.init_ns,
                         lead=int(g.lead_h.iloc[0]), valid_ns=int(vns), is_nearest=True,
                         model_elev_m=float(g.model_elev_m.iloc[0]), model_lat=float(g.model_lat.iloc[0]),
                         model_lon=float(g.model_lon.iloc[0]), is_prev=bool(g.is_prev.iloc[0]))
@@ -445,7 +455,7 @@ def load_bufkit_for(files: pd.DataFrame, need: dict, with_prev: bool):
 
 def conv_flags(meta: dict, cc: dict) -> dict:
     f = {}
-    if meta["source"] == "grib3km":
+    if meta["source"] == M.GRIB:
         for r in cc["refc_radii_km"]:
             x = meta.get(f"refc_max_{r}km", np.nan)
             f[f"conv_refc{int(cc['refc_dbz'])}_{r}km"] = bool(x >= cc["refc_dbz"]) if np.isfinite(x) else None
@@ -489,8 +499,8 @@ def long_rows(Mv, Ov, E, levels, var_names, meta_df: pd.DataFrame, drop_nan: boo
     return df
 
 
-def to_table(df: pd.DataFrame, var_names) -> pa.Table:
-    cats = dict(source=SOURCES, point=POINTS, estimate_type=EST_TYPES, phase=PHASES, map_quality=MAPQ,
+def to_table(df: pd.DataFrame, var_names, phases) -> pa.Table:
+    cats = dict(source=SOURCES, point=POINTS, estimate_type=EST_TYPES, phase=phases, map_quality=MAPQ,
                 hour_class=HOUR_CLASSES)
     for c, cl in cats.items():
         df[c] = pd.Categorical(df[c], categories=cl)
@@ -550,9 +560,9 @@ def process_date(args):
         m["si"] = sidx.get((m["wmo"], m["valid_ns"]))
         P.append((m, A, B))
     # time-matched BUFKIT: blend N-1h and N (same cycle) at the time the balloon passed each level
-    cur = [x for x in P if x[0]["source"] == "bufkit_aws" and not x[0].get("is_prev") and x[0]["si"] is not None]
+    cur = [x for x in P if x[0]["source"] == M.BUFKIT and not x[0].get("is_prev") and x[0]["si"] is not None]
     prev = {(x[0]["wmo"], x[0]["init_ns"], x[0]["valid_ns"]): x for x in P if x[0].get("is_prev")
-            or (x[0]["source"] == "bufkit_aws")}
+            or (x[0]["source"] == M.BUFKIT)}
     TM = []
     if pc.get("time_matched_bufkit", True):
         for m, A, B in cur:
@@ -564,7 +574,7 @@ def process_date(args):
             wb = np.clip((Bo[I_TS] + 3600.0) / 3600.0, 0, 1)
             A2 = np.where(wa >= 1, A, np.where(wa <= 0, q[1], (1 - wa) * q[1] + wa * A))
             B2 = np.where(wb >= 1, B, np.where(wb <= 0, q[2], (1 - wb) * q[2] + wb * B))
-            m2 = dict(m, source="bufkit_aws_tm")
+            m2 = dict(m, source=M.BUFKIT_TM)
             TM.append((m2, A2.astype("f4"), B2.astype("f4")))
     P = [x for x in P if x[0]["si"] is not None and not x[0].get("is_prev")] + TM
     # per-profile meta table
@@ -616,7 +626,7 @@ def process_date(args):
                  "estimate_type", "qc_pass", "qc_data_ok", "qc_env_ok", "model_conv", "phase", "dz_elev_m",
                  "map_quality", "hour_class"]
     # 4-corner groups (same sounding, init, lead) for the oracle and the spread
-    g = pairs[(pairs.source == "grib3km") & pairs.point.isin(CORNERS)]
+    g = pairs[(pairs.source == M.GRIB) & pairs.point.isin(CORNERS)]
     groups = []
     for key, gg in g.groupby(["si", "init_ns", "lead_h"], sort=False):
         if len(gg) == 4 and set(gg.point) == set(CORNERS):
@@ -656,7 +666,7 @@ def process_date(args):
                         parts.append(long_rows(np.full_like(spread[gs], np.nan), O0[gs], spread[gs], levels, vnames,
                                                b2, True))
                 if parts:
-                    t = to_table(pd.concat(parts, ignore_index=True), vnames)
+                    t = to_table(pd.concat(parts, ignore_index=True), vnames, phase_names(cfg))
                     writer.write_table(t, row_group_size=1_000_000)
                     n += t.num_rows
         finally:
@@ -677,7 +687,7 @@ def process_date(args):
     drows = []
     n_new = 0
     for i, (m, A, B) in enumerate(P):
-        if m["source"] == "bufkit_aws_tm" or not pc["derived"].get("enabled", True):
+        if m["source"] == M.BUFKIT_TM or not pc["derived"].get("enabled", True):
             continue
         h = h8(A.tobytes(), json.dumps(pc["derived"], sort_keys=True), dmod.DERIVED_VERSION)
         if h in old:
@@ -880,7 +890,8 @@ def main():
     grib["vdate"] = pd.to_datetime(grib.valid_ns, utc=True).dt.strftime("%Y-%m-%d") if len(grib) else []
     bkmap, gdist = station_tables(cfg, out)
     ch = cfg_hash(cfg)
-    smap_sig = h8(file_sig(project_path("config/bufkit_station_map.csv")),
+    smap = mpath("station_map")
+    smap_sig = h8(file_sig(smap) if smap.exists() else "no-station-map",
                   file_sig(project_path(cfg["grib"]["out_dir"]) / "station_gridpoints.csv"))
     want = set(a.dates.split(",")) if a.dates else None
     jobs = []

@@ -15,7 +15,7 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from an_common import (CAT, FEATURED_LEADS, GRIB_LEADS, LEAD_COLOR, SOURCE_LABEL, POINT_LABEL, TEXT2, VAR_LABEL,
+from an_common import (BUFKIT_LEADS_MAX, CAT, FEATURED_LEADS, GRIB_LEADS, LEAD_COLOR, SOURCE_LABEL, POINT_LABEL, TEXT2, VAR_LABEL,
                        VARS_AGL, VARS_PLEV, load_json, parse_args_common, paths, setup_mpl, stamp)
 
 MIN_N = 10            # levels with fewer pairs are not drawn (D-503)
@@ -113,11 +113,11 @@ def overview_fig(st, vtype, source, point, meta, outdir, leads=FEATURED_LEADS):
 
 
 STRATUM_TITLE = {"hour": "launch-hour class", "month": "month (short record: seasonal cycle not resolved)",
-                 "phase": "model phase (init time; parallel vs prod)", "segment": "breakpoint segment (init time)",
-                 "regime": "observed regime (D-411)", "qc": "RAOB QC", "conv": "model convective flag (D-410)"}
+                 "phase": "model phase (init time)", "segment": "breakpoint segment (init time)",
+                 "regime": "observed regime", "qc": "RAOB QC", "conv": "model convective flag"}
 
 
-def strata_fig(ss, stratum, vtype, lead, meta, outdir, source="grib3km", point="interp",
+def strata_fig(ss, stratum, vtype, lead, meta, outdir, source="grib", point="interp",
                vars_=("temp_c", "dwpt_c", "mixr_gkg", "wspd_ms")):
     d0 = ss[(ss.vtype == vtype) & (ss.source == source) & (ss.point == point) & (ss.lead_h == lead)]
     base = d0[d0.stratum == "all"]
@@ -151,7 +151,7 @@ def strata_fig(ss, stratum, vtype, lead, meta, outdir, source="grib3km", point="
 
 
 def lead_fig(ls, meta, outdir, point="interp", vars_=("temp_c", "dwpt_c", "mixr_gkg", "wspd_ms")):
-    d0 = ls[(ls.stratum == "all") & (ls.source == "grib3km") & (ls.point == point)]
+    d0 = ls[(ls.stratum == "all") & (ls.source == "grib") & (ls.point == point)]
     if d0.empty:
         return None
     layers = ["0-1km", "1-3km", "3-6km", "850hPa", "500hPa", "250hPa"]
@@ -192,13 +192,13 @@ def main():
     made = []
     for vtype in ("agl", "plev"):
         vars_ = VARS_AGL if vtype == "agl" else VARS_PLEV
-        for source, point, leads in [("grib3km", "interp", GRIB_LEADS), ("grib3km", "near1", GRIB_LEADS),
-                                     ("bufkit_aws", "nearest", [6, 12, 24, 36, 48, 72, 84])]:
+        for source, point, leads in [("grib", "interp", GRIB_LEADS), ("grib", "near1", GRIB_LEADS),
+                                     ("bufkit", "nearest", [L for L in (6, 12, 24, 36, 48, 72, 84) if L <= BUFKIT_LEADS_MAX])]:
             for v in vars_:
                 made.append(profile_fig(st, vtype, source, point, v, meta, od, leads))
             made.append(overview_fig(st, vtype, source, point, meta, od))
         # analysis-fit check (D-008)
-        d = st[(st.source == "bufkit_aws") & (st.lead_h == 0)]
+        d = st[(st.source == "bufkit") & (st.lead_h == 0)]
         if len(d):
             fig, axs = plt.subplots(1, len(vars_), figsize=(2.0 * len(vars_) + 1, 4.2), sharey=True)
             for ax, v in zip(axs, vars_):
@@ -206,7 +206,7 @@ def main():
                 ax.axvline(0, color="#888888", lw=0.8); ax.set_title(VAR_LABEL[v][0], fontsize=8.5)
                 fmt_y(ax, vtype)
             fig.suptitle("BUFKIT f000 minus RAOB: ANALYSIS-FIT CHECK ONLY (RAOBs are assimilated; not forecast "
-                         "skill, D-008)", x=0.01, ha="left")
+                         "skill)", x=0.01, ha="left")
             stamp(fig, meta)
             out = od / f"analysis_fit_bufkit_f000_{vtype}.png"; fig.savefig(out); plt.close(fig); made.append(out)
     ss = pd.read_parquet(P["work"] / "stats_strata.parquet")
@@ -215,7 +215,7 @@ def main():
         for vtype in ("agl", "plev"):
             for lead in FEATURED_LEADS:
                 made.append(strata_fig(ss, stratum, vtype, lead, meta, od2))
-            made.append(strata_fig(ss, stratum, vtype, 24, meta, od2, source="bufkit_aws", point="nearest"))
+            made.append(strata_fig(ss, stratum, vtype, 24, meta, od2, source="bufkit", point="nearest"))
     ls = pd.read_parquet(P["work"] / "layer_stats.parquet")
     for p in ("interp", "near1"):
         made.append(lead_fig(ls, meta, P["fig"], point=p))
