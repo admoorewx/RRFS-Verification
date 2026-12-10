@@ -127,6 +127,17 @@ Per-station bias maps (layers 0–1 km AGL, 850, 700, 500 and 250 hPa; leads 12/
 
 {{ tbl_map_counts }}
 
+#### Derived parameters by station (D-017)
+
+The same maps for derived parameters, one colour scale per parameter: CAPE and CIN in convective environments
+(RAOB or forecast MUCAPE ≥ 500 J/kg; over all soundings the median CAPE is zero, which dilutes the bias), shear,
+SRH, lapse rates, PW, LCL and freezing level over all soundings. All-sounding CAPE/CIN maps and the BUFKIT versions
+are in the same folder; every station value is in `tables/station_derived_stats.csv`. {{ map_derived_text }}
+
+{% for f in fig.map_derived %}
+![derived map]({{ f }})
+{% endfor %}
+
 ### 4.6 The five estimates: is the nearest grid point the best representation?
 
 {{ five_text }}

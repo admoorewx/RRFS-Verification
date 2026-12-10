@@ -27,6 +27,7 @@ No state needs to be kept, and adding data or changing a threshold is just a re-
 | 3 | `tables_counts.py` | `tables/obs_counts_*.csv`, `obs_qc_flags.csv`, `obs_drift.csv`, `pair_counts_by_lead_source.csv`, `regime_counts.csv`, inventory copies |
 | 4 | `fig_profiles.py` | `figures/profiles/` (bias / MAE / RMSE / n by lead; overview; f000 analysis fit), `figures/strata/`, `figures/lead_dependence_*.png` |
 | 5 | `fig_maps.py` | `figures/maps/map_bias_<source>-<point>_<var>.png` (layers × leads 12/24/48/72), `map_stations_sample_size.png` |
+| 5b | `fig_maps_derived.py` | `figures/maps/map_derived_<group>_<source>-<point>_<subset>.png` (CAPE, CIN, shear/SRH, lapse rates/PW/LCL/freezing level × leads 12/24/48/72; one colour scale per parameter; CAPE and CIN also for convective environments, RAOB or forecast MUCAPE ≥ 500; D-017), `tables/station_derived_stats.csv` |
 | 6 | `fig_five.py` | `figures/five/` (MAE by point, paired nearest-vs-X differences by convective flag, spread vs error, best corner, BUFKIT vs GRIB); `tables/five_*.csv`, `bufkit_vs_grib_summary.csv` |
 | 7 | `fig_derived.py` | `figures/derived/` (Laflin-style scatter, bias vs lead), `tables/derived_stats.csv` |
 | 8 | `fig_regime_bins.py` | `figures/regime/regime_<analysis>_<source>-<point>.png` (bias binned on the observed and on the forecast value of surface T, 0-1 km w, 5-10 km wind, MLCAPE; D-015), `tables/regime_bin_stats.csv`, `work/regime_soundings.parquet` |

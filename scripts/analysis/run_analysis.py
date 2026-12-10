@@ -9,6 +9,7 @@ Steps (each a separate process, so memory is released between them):
   3. tables_counts.py  sample-size tables
   4. fig_profiles.py   vertical profiles, stratifications, lead dependence
   5. fig_maps.py       per-station bias maps + sample-size map
+     fig_maps_derived.py  per-station bias maps of derived parameters (CAPE, CIN, shear, SRH, ...; D-017)
   6. fig_five.py       five-estimates question, BUFKIT vs GRIB
   7. fig_derived.py    derived parameters (Laflin-style)
   8. fig_regime_bins.py  bias binned by environment (sfc T, 0-1 km w, 5-10 km wind, MLCAPE; D-015)
@@ -25,7 +26,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STEPS = ["reduce_pairs", "summarize", "tables_counts", "fig_profiles", "fig_maps", "fig_five", "fig_derived",
+STEPS = ["reduce_pairs", "summarize", "tables_counts", "fig_profiles", "fig_maps", "fig_maps_derived", "fig_five", "fig_derived",
          "fig_regime_bins", "build_report"]
 
 

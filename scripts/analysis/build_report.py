@@ -62,6 +62,7 @@ def main():
     a = ap.parse_args()
     cfg, P = paths(a.pairs_dir, a.out_dir, a.work_dir, a.report_dir, a.obs_dir)
     CAPE_KEYS = [(k, lab) for k, lab, _ in cape_subsets(cape_thr(cfg))]     # D-014; first = obs MLCAPE
+    CONV_KEY = f"any_mucape_ge{cape_thr(cfg):g}"                              # convective-environment maps (D-017)
     W, T, F = P["work"], P["tab"], P["fig"]
     meta = load_json(W / "reduce_meta.json")
     rel = lambda p: os.path.relpath(p, P["report"])
@@ -125,9 +126,33 @@ def main():
            "scatter24": rel(F / "derived/scatter_grib-interp_L24.png"),
            "scatter72": rel(F / "derived/scatter_grib-interp_L72.png"),
            "derived_lead": [rel(F / f"derived/bias_vs_lead_{k}.png") for k, _ in CAPE_KEYS],
+           "map_derived": [rel(F / f"maps/map_derived_{g}_grib-interp_{s}.png") for g, s in
+                           (("instability", CONV_KEY), ("inhibition", CONV_KEY), ("kinematics", "all"), ("thermo", "all"))],
            "regime": [rel(F / f"regime/regime_{n}_grib-interp.png")
                       for n in ("sfc_temp", "mixr_01", "wspd_5_10", "mlcape")]}
     ctx["fig"] = fig
+
+    # ---------------- derived-parameter station maps (D-017)
+    sdp = T / "station_derived_stats.csv"
+    ctx["map_derived_text"] = ""
+    if sdp.exists():
+        sd = pd.read_csv(sdp)
+        sd = sd[(sd.source == "grib") & (sd.point == "interp") & (sd.lead_h == 24) & (sd.n >= 20)]
+        parts = []
+        for sub, p, lab in [(CONV_KEY, "mlcape", "MLCAPE in convective environments"),
+                            ("all", "shear_0_6km_ms", "0–6 km shear"), ("all", "srh_0_1km_m2s2", "0–1 km SRH")]:
+            x = sd[(sd.subset == sub) & (sd.param == p)]
+            if len(x):
+                parts.append(f"{lab}: {int((x.bias < 0).sum())} of {len(x)} stations negative, median station "
+                             f"bias {x.bias.median():+.3g}")
+        conv = sd[(sd.subset == CONV_KEY) & (sd.param == "mlcape")].merge(
+            pd.read_csv(project_path(cfg["stations_file"]))[["wmo", "icao"]], on="wmo", how="left")
+        pos = conv[conv.bias > 0].sort_values("bias", ascending=False)
+        ctx["map_derived_text"] = (
+            "At 24 h (GRIB interp, stations with n ≥ 20): " + "; ".join(parts) + "."
+            + (f" Stations with a positive MLCAPE bias in convective environments: "
+               + ", ".join(f"{r.icao} ({r.bias:+.0f} J/kg, n={r.n})" for r in pos.itertuples()) + "."
+               if len(pos) else ""))
 
     # ---------------- layer table (GRIB interp, featured leads)
     gi = g_all[(g_all.source == "grib") & (g_all.point == "interp")]
