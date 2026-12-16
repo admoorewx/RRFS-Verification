@@ -10,9 +10,13 @@ Steps (each a separate process, so memory is released between them):
   4. fig_profiles.py   vertical profiles, stratifications, lead dependence
   5. fig_maps.py       per-station bias maps + sample-size map
      fig_maps_derived.py  per-station bias maps of derived parameters (CAPE, CIN, shear, SRH, ...; D-017)
+     fig_launch_hour.py   bias/MAE by launch hour 00Z vs 12Z vs 18Z, with a launch-timing check (D-019)
+     fig_surface.py       screen-level (2 m / 10 m) verification vs the RAOB surface ob, apart from the soundings (D-022)
   6. fig_five.py       five-estimates question, BUFKIT vs GRIB
   7. fig_derived.py    derived parameters (Laflin-style)
-  8. fig_regime_bins.py  bias binned by environment (sfc T, 0-1 km w, 5-10 km wind, MLCAPE; D-015)
+     fig_engines.py    MetPy vs SHARPlib derived parameters (D-018; needs derived_engines.use: both)
+  8. fig_regime_bins.py  bias binned by environment (sfc T, 0.1-1 km w, 5-10 km wind, MLCAPE; D-015)
+     fig_worst_soundings.py  the 20 largest-error soundings per base variable: skew-T, hodograph (D-020)
   9. build_report.py   the report (profile paths.report_file)
 Directory overrides (--pairs-dir, --out-dir, --work-dir, --report-dir, --obs-dir) are passed to every step.
 """
@@ -26,8 +30,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STEPS = ["reduce_pairs", "summarize", "tables_counts", "fig_profiles", "fig_maps", "fig_maps_derived", "fig_five", "fig_derived",
-         "fig_regime_bins", "build_report"]
+STEPS = ["reduce_pairs", "summarize", "tables_counts", "fig_profiles", "fig_maps", "fig_maps_derived", "fig_launch_hour", "fig_surface", "fig_five",
+         "fig_derived", "fig_engines", "fig_regime_bins", "fig_worst_soundings", "build_report"]
 
 
 def main():

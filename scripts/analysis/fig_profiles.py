@@ -6,7 +6,7 @@ Figures (outputs/analysis/figures/profiles/):
   overview_<vtype>_<source>-<point>.png       bias of every variable, featured leads
   strata_<stratum>_<vtype>_L<lead>.png        GRIB interp bias profiles split by one stratification
   analysis_fit_bufkit_f000_<vtype>.png        BUFKIT f000 (analysis fit only, D-008)
-  lead_dependence_<point>.png                 layer bias / MAE vs lead (72 h featured)
+  lead_dependence_<point>.png                 layer bias / MAE vs lead
 """
 from __future__ import annotations
 
@@ -154,7 +154,7 @@ def lead_fig(ls, meta, outdir, point="interp", vars_=("temp_c", "dwpt_c", "mixr_
     d0 = ls[(ls.stratum == "all") & (ls.source == "grib") & (ls.point == point)]
     if d0.empty:
         return None
-    layers = ["0-1km", "1-3km", "3-6km", "850hPa", "500hPa", "250hPa"]
+    layers = ["0.1-1km", "1-3km", "3-6km", "850hPa", "500hPa", "250hPa"]
     fig, axs = plt.subplots(2, len(vars_), figsize=(3 * len(vars_), 5.6), sharex=True)
     for j, v in enumerate(vars_):
         for i, lay in enumerate(layers):
@@ -169,12 +169,10 @@ def lead_fig(ls, meta, outdir, point="interp", vars_=("temp_c", "dwpt_c", "mixr_
         axs[0, j].set_title(f"{VAR_LABEL[v][0]} ({VAR_LABEL[v][1]})", fontsize=9)
         axs[1, j].set_xlabel("Lead (h)")
         axs[1, j].set_xticks(GRIB_LEADS); axs[1, j].tick_params(axis="x", labelsize=7)
-        axs[1, j].axvspan(66, 76, color="#f2a600", alpha=0.12, lw=0)
-        axs[0, j].axvspan(66, 76, color="#f2a600", alpha=0.12, lw=0)
     axs[0, 0].set_ylabel("Bias (model − obs)"); axs[1, 0].set_ylabel("MAE")
     axs[0, -1].legend(fontsize=7, loc="best")
     fig.suptitle(f"Error growth with lead, GRIB {POINT_LABEL[point]} (layer means per sounding; bars = 95% "
-                 f"day-block CI; 72 h shaded)", x=0.01, ha="left")
+                 f"day-block CI)", x=0.01, ha="left")
     stamp(fig, meta)
     out = outdir / f"lead_dependence_{point}.png"
     fig.savefig(out); plt.close(fig)

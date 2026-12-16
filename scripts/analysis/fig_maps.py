@@ -2,7 +2,7 @@
 
 No regions are defined (user decision D-005): every statistic is per station.
 
-  maps/map_bias_<source>-<point>_<var>.png   rows = layers (0-1 km AGL, 850, 700, 500, 250 hPa), cols = leads
+  maps/map_bias_<source>-<point>_<var>.png   rows = layers (0.1-1 km AGL, 850, 700, 500, 250 hPa), cols = leads
                                              12/24/48/72 h. Colour = bias (diverging, centred on 0), symbol area ~ n,
                                              black ring = Wilcoxon p < 0.05; stations with n < MIN_N_MAP drawn as
                                              grey "x" markers (insufficient sample).
@@ -19,7 +19,7 @@ from an_common import (FEATURED_LEADS, POINT_LABEL, SOURCE_LABEL, TEXT2, VAR_LAB
                        parse_args_common, paths, project_path, setup_mpl, stamp)
 
 MIN_N_MAP = 20          # D-503
-MAP_LAYERS = ["0-1km", "850hPa", "700hPa", "500hPa", "250hPa"]
+MAP_LAYERS = ["0.1-1km", "850hPa", "700hPa", "500hPa", "250hPa"]
 MAP_VARS = ["temp_c", "dwpt_c", "mixr_gkg", "wspd_ms"]
 plt = setup_mpl()
 

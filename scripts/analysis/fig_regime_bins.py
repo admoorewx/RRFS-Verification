@@ -1,11 +1,11 @@
 """Bias as a function of the environment itself (D-015): errors binned by the value of a physical parameter.
 
 Four analyses, each for GRIB interp and BUFKIT nearest at leads 12/24/48/72 h:
-  sfc_temp   0-1 km layer-mean bias of T, Td, w and wind speed vs surface (screen-level, AGL 0 m) temperature,
+  sfc_temp   0.1-1 km layer-mean bias of T, Td, w and wind speed vs surface (screen-level) temperature,
              -10 to 30 °C in 5 °C bins
   mixr_01    0-1 km mixing-ratio bias vs 0-1 km mean mixing ratio, 4 to 16 g/kg in 2 g/kg bins
   wspd_5_10  5-10 km mean wind-speed bias vs 5-10 km mean wind speed, 0 to 60 m/s in 5 m/s bins
-  mlcape     SB/ML/MU CAPE bias vs MLCAPE, 0 to 4000 J/kg in 500 J/kg bins
+  mlcape     ML/MU CAPE bias vs MLCAPE (no SBCAPE, D-022), 0 to 4000 J/kg in 500 J/kg bins
 Values outside the range go into open-ended end bins (e.g. "< -10", ">= 30"); empty bins are dropped.
 
 Every analysis is binned twice: on the OBSERVED value and on the FORECAST value of the binning parameter. Binning
@@ -14,7 +14,7 @@ errors slope negative with the bin value, forecast-binned errors slope positive;
 in both is a property of the model; one that flips sign between them is mostly the selection.
 
 Sample: QC-pass RAOBs; BUFKIT 'poor' map-quality sites dropped (D-011). Layer means need >= LAYER_MIN_FRAC of the
-layer's 100 m levels (D-505); 0-1 km = 0..1000 m (11 levels), 5-10 km = 5000..10000 m (51 levels). Layer-mean
+layer's 100 m levels (D-505); 0.1-1 km = 100..1000 m (10 levels; no screen level, D-022), 5-10 km = 5000..10000 m (51 levels). Layer-mean
 error = mean(model) - mean(obs) over the same levels. CAPE comes from derived.parquet with the fig_derived sample
 (also drops obs_psfc_suspect, D-507). Bins with n < MIN_N_BIN are not drawn (they stay in the table).
 
@@ -39,7 +39,8 @@ from scripts.common.model import canon_source, source_names_on_disk
 plt = setup_mpl()
 SOURCES = [("grib", "interp"), ("bufkit", "nearest")]
 VARS_01 = ["temp_c", "dwpt_c", "mixr_gkg", "wspd_ms"]
-LAYERS_R = {"01": (0, 1000, VARS_01), "510": (5000, 10000, ["wspd_ms"])}   # name: (lo, hi m AGL incl., vars)
+# name: (lo, hi m AGL incl., vars); "01" is 0.1-1 km since D-022 (the screen level is in the surface analysis)
+LAYERS_R = {"01": (100, 1000, VARS_01), "510": (5000, 10000, ["wspd_ms"])}
 MIN_N_BIN = 30
 LABEL = {"temp_c": ("Temperature", "°C"), "dwpt_c": ("Dewpoint", "°C"), "mixr_gkg": ("Mixing ratio", "g/kg"),
          "wspd_ms": ("Wind speed", "m/s"), "sbcape": ("SBCAPE", "J/kg"), "mlcape": ("MLCAPE", "J/kg"),
@@ -48,12 +49,12 @@ LABEL = {"temp_c": ("Temperature", "°C"), "dwpt_c": ("Dewpoint", "°C"), "mixr_
 # name: (binning column, edges, [error columns], x-axis label, title)
 ANALYSES = {
     "sfc_temp": ("sfc_temp_c", np.arange(-10, 31, 5), [f"l01_{v}" for v in VARS_01],
-                 "Surface temperature (°C)", "0-1 km layer bias vs surface temperature"),
+                 "Surface temperature (°C)", "0.1-1 km layer bias vs surface temperature"),
     "mixr_01": ("l01_mixr_gkg", np.arange(4, 17, 2), ["l01_mixr_gkg"],
-                "0-1 km mean mixing ratio (g/kg)", "0-1 km mixing-ratio bias vs 0-1 km mixing ratio"),
+                "0.1-1 km mean mixing ratio (g/kg)", "0.1-1 km mixing-ratio bias vs 0.1-1 km mixing ratio"),
     "wspd_5_10": ("l510_wspd_ms", np.arange(0, 61, 5), ["l510_wspd_ms"],
                   "5-10 km mean wind speed (m/s)", "5-10 km wind-speed bias vs 5-10 km wind speed"),
-    "mlcape": ("mlcape", np.arange(0, 4001, 500), ["sbcape", "mlcape", "mucape"],
+    "mlcape": ("mlcape", np.arange(0, 4001, 500), ["mlcape", "mucape"],
                "MLCAPE (J/kg)", "CAPE bias vs MLCAPE"),
 }
 
@@ -76,9 +77,6 @@ def sounding_table(P, max_dates=None):
             t = t[t.qc_pass & ~(t.source.str.startswith("bufkit") & (t.map_quality == "poor"))]   # D-011
             t = t[[(s, p) in SOURCES for s, p in zip(t.source, t.point)]]
             parts = []
-            sfc = t[(t.variable == "temp_c") & (t.level == 0)].set_index(keys)
-            parts.append(sfc[["obs", "model", "error"]].rename(
-                columns={"obs": "obs_sfc_temp_c", "model": "fc_sfc_temp_c", "error": "err_sfc_temp_c"}))
             for lname, (lo, hi, vs) in LAYERS_R.items():
                 nlev = (hi - lo) // 100 + 1
                 g = t[t.variable.isin(vs) & (t.level >= lo) & (t.level <= hi)].groupby(keys + ["variable"])
@@ -88,6 +86,16 @@ def sounding_table(P, max_dates=None):
                 parts.append(m)
             out.append(pd.concat(parts, axis=1).reset_index())
     s = pd.concat(out, ignore_index=True)
+    # screen-level temperature (binning variable) from the pairs index (D-022: no level-0 error rows)
+    pi = pd.read_parquet(P["pairs"] / "pairs_index.parquet", columns=keys + ["sfc_obs_t", "sfc_model_t"])
+    for c in ("source", "point"):
+        pi[c] = pi[c].astype(str)
+    pi["source"] = canon_source(pi["source"])
+    pi["nominal_time"] = pd.to_datetime(pi.nominal_time, utc=True)
+    s["nominal_time"] = pd.to_datetime(s.nominal_time, utc=True)
+    pi = pi.rename(columns={"sfc_obs_t": "obs_sfc_temp_c", "sfc_model_t": "fc_sfc_temp_c"})
+    pi["err_sfc_temp_c"] = pi.fc_sfc_temp_c - pi.obs_sfc_temp_c
+    s = s.merge(pi.drop_duplicates(keys), on=keys, how="left")
     s["day"] = pd.to_datetime(s.nominal_time, utc=True).dt.floor("D")
     return s
 
@@ -98,7 +106,7 @@ def cape_table(P, cfg):
     d = d[keep & d.lead_h.isin(FEATURED_LEADS).to_numpy()]
     s = pd.DataFrame({"wmo": d.wmo, "nominal_time": d.nominal_time, "source": d.source.astype(str),
                       "point": d.point2, "lead_h": d.lead_h, "day": d.day})
-    for p in ("sbcape", "mlcape", "mucape"):
+    for p in ("mlcape", "mucape"):
         s[f"obs_{p}"], s[f"fc_{p}"], s[f"err_{p}"] = d[f"obs_{p}"].values, d[p].values, d[f"d_{p}"].values
     return s
 

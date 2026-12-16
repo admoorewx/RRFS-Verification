@@ -17,12 +17,241 @@ from an_common import (MODEL, MODEL_NAME, MIN_DAYS_CI, FEATURED_LEADS, VAR_LABEL
                        parse_args_common, paths, project_path)
 
 HERE = Path(__file__).resolve().parent
-KEY_CELLS = [("temp_c", "0-1km"), ("dwpt_c", "0-1km"), ("mixr_gkg", "0-1km"), ("temp_c", "850hPa"),
+KEY_CELLS = [("temp_c", "0.1-1km"), ("dwpt_c", "0.1-1km"), ("mixr_gkg", "0.1-1km"), ("temp_c", "850hPa"),
              ("dwpt_c", "850hPa"), ("temp_c", "500hPa"), ("dwpt_c", "700hPa"), ("wspd_ms", "850hPa"),
              ("wspd_ms", "250hPa")]
 UNIT = {k: v[1] for k, v in VAR_LABEL.items()}
 SHORT = {"temp_c": "T", "dwpt_c": "Td", "mixr_gkg": "w", "wspd_ms": "WS", "wdir_deg": "WD", "u_ms": "u",
          "v_ms": "v", "hght_m": "Z"}
+
+
+def hour_engine_worst(ctx, T):
+    """Text and tables for the launch-hour (D-019), MetPy/SHARPlib (D-018) and largest-error (D-020) sections."""
+    for k in ("hour_text", "tbl_hour", "hour_timing_text", "tbl_hour_timing", "engine_text", "tbl_engine",
+              "worst_text", "tbl_worst"):
+        ctx[k] = ""
+    # ---- launch hour
+    hp = T / "launch_hour_stats.csv"
+    if hp.exists():
+        h = pd.read_csv(hp, dtype={"hour": str})
+        h["hour"] = h.hour.str.zfill(2)
+        cells = [("temp_c", "0.1-1km"), ("dwpt_c", "0.1-1km"), ("temp_c", "850hPa"), ("temp_c", "500hPa"),
+                 ("dwpt_c", "500hPa"), ("wspd_ms", "250hPa")]
+        rows = []
+        for v, lay in cells:
+            for smp in ("all", "augoct"):
+                x = h[(h.lead_h == 24) & (h.variable == v) & (h.layer_name == lay) & (h["sample"] == smp)]
+                r = {"cell": f"{SHORT[v]} {lay}", "sample": {"all": "all", "augoct": "Aug–Oct"}[smp]}
+                for hh in ("00", "12", "18"):
+                    y = x[x.hour == hh]
+                    r[f"{hh}Z bias / MAE"] = "" if y.empty else f"{y.bias.iloc[0]:+.2f} / {y.mae.iloc[0]:.2f}"
+                rows.append(r)
+        n = h[(h["sample"] == "all") & (h.lead_h == 24) & (h.variable == "temp_c") & (h.layer_name == "0.1-1km")]
+        nn = {r.hour: (int(r.n), int(r.n_stations)) for r in n.itertuples()}
+        ctx["hour_text"] = (
+            "Bias and MAE by nominal launch hour (GRIB interp, QC-pass, layer means per sounding). In this record "
+            "18Z is mostly a routine hour: from August to October many sites launched at 00Z and about 17–18Z "
+            "instead of 00Z and 12Z, and returned to 12Z in November (D-010). The 18Z sample is therefore those "
+            "sites in August–October; the Aug–Oct rows remove the season difference but 12Z and 18Z still come "
+            "from different stations. Soundings (stations) at 24 h: "
+            + ", ".join(f"{k}Z {v[0]} ({v[1]})" for k, v in sorted(nn.items())) + ".")
+        ctx["tbl_hour"] = "*Table: bias / MAE at 24 h by launch hour.*\n\n" + md(pd.DataFrame(rows))
+    tp = T / "launch_hour_timing_check.csv"
+    if tp.exists():
+        t = pd.read_csv(tp, dtype={"hour": str})
+        t["hour"] = t.hour.str.zfill(2)
+        t24 = t[t.lead_h == 24]
+        g = lambda v, hh, c: t24[(t24.variable == v) & (t24.hour == hh)][c].iloc[0]   # noqa: E731
+        try:
+            ctx["hour_timing_text"] = (
+                f"Balloons are released a median {-t.median_launch_offset_min.median():.0f} minutes before the "
+                "nominal hour (similar at every hour), but the forecast "
+                "verifies at the nominal hour. The time-matched BUFKIT series (D-405) blends the N−1 h and N h "
+                "forecasts to the time the balloon passed each level; on the same soundings, the difference "
+                "between the two series is a timing effect, not a model error. At 24 h the timing effect on the "
+                f"0.1–1 km temperature bias is {g('temp_c', '18', 'timing_effect'):+.2f} °C at 18Z, against "
+                f"{g('temp_c', '00', 'timing_effect'):+.2f} at 00Z and {g('temp_c', '12', 'timing_effect'):+.2f} at "
+                f"12Z: late-morning warming is fast, so a forecast valid at 18Z is compared with air sampled an "
+                f"hour earlier. Time-matched, the 18Z bias is {g('temp_c', '18', 'bias_time_matched'):+.2f} °C, "
+                "in line with the other hours, so the 18Z warm bias in the GRIB figures is mostly a timing "
+                "artefact. Dew point is barely affected.")
+        except IndexError:
+            pass
+        tt = t[t.lead_h == 24][["variable", "hour", "n", "bias_nearest", "bias_time_matched", "timing_effect"]]
+        ctx["tbl_hour_timing"] = ("*Table: 0.1–1 km bias at 24 h, BUFKIT nearest vs time-matched, same soundings.*"
+                                  "\n\n" + md(tt.round(3)))
+    # ---- engines
+    ep, bp = T / "engine_comparison.csv", T / "engine_bias.csv"
+    if ep.exists():
+        e = pd.read_csv(ep)
+        keep = ["mlcape", "mucape", "mlcin", "mucin", "srh_0_1km_m2s2", "srh_0_3km_m2s2"]   # no SB parcel (D-022)
+        e = e[e.param.isin(keep)]
+        tb = e[["param", "subset", "n", "mean_metpy", "mean_sharplib", "mean_diff", "median_diff", "p95_abs_diff",
+                "practical_thr", "pct_over_thr", "r"]].round(2)
+        ctx["tbl_engine"] = ("*Table: SHARPlib − MetPy on QC-pass RAOBs (cape_ge100: CAPE ≥ 100 J/kg in either "
+                             "package). pct_over_thr = share of soundings differing by more than practical_thr.*"
+                             "\n\n" + md(tb))
+        a = e[e.subset == "all"].set_index("param")
+        txt = (f"Both packages get the same profiles and settings (D-018). Over {int(a.loc['mlcape', 'n'])} QC-pass "
+               f"RAOBs the mean MLCAPE is {a.loc['mlcape', 'mean_metpy']:.0f} J/kg with MetPy and "
+               f"{a.loc['mlcape', 'mean_sharplib']:.0f} with SHARPlib (r = {a.loc['mlcape', 'r']:.3f}); mean ML/MU "
+               f"CAPE differ by {a.loc['mlcape', 'rel_mean_diff_pct']:+.1f}% and "
+               f"{a.loc['mucape', 'rel_mean_diff_pct']:+.1f}%. Individual soundings differ more: "
+               f"{a.loc['mlcape', 'pct_over_thr']:.0f}% of MLCAPE and {a.loc['mucape', 'pct_over_thr']:.0f}% "
+               f"of MUCAPE values by more than 100 J/kg. CIN agrees less well (r "
+               f"{a.loc[['mlcin', 'mucin'], 'r'].min():.2f}–{a.loc[['mlcin', 'mucin'], 'r'].max():.2f}), "
+               f"and SRH differs by about 1 m²/s² on average (the Bunkers motion differs). Both use "
+               f"virtual-temperature buoyancy; the remaining differences come from the moist adiabat, the LFC/EL "
+               f"choice, the most-unstable parcel search and the storm-motion method.")
+        if bp.exists():
+            b = pd.read_csv(bp)
+            w = b.pivot_table(index=["subset", "lead_h", "param"], columns="engine", values="bias").reset_index()
+            w["d"] = (w.sharplib - w.metpy).abs()
+            c = b.pivot_table(index=["subset", "lead_h", "param"], columns="engine", values=["ci_lo", "ci_hi"])
+            ov = ((c[("ci_lo", "sharplib")] <= c[("ci_hi", "metpy")]) &
+                  (c[("ci_lo", "metpy")] <= c[("ci_hi", "sharplib")])).mean()
+            cw = w[w.param.str.contains("cape") & (w.subset == "conv")]
+            txt += (f" For verification what matters is the model − obs bias, which each package computes on both "
+                    f"sides: the MetPy and SHARPlib bias confidence intervals overlap in {100 * ov:.0f}% of the "
+                    f"lead × parameter × subset cells, and in convective environments the CAPE biases differ by at "
+                    f"most {cw.d.max():.0f} J/kg. The conclusions about CAPE, CIN and SRH do not depend on the package.")
+        ctx["engine_text"] = txt
+    # ---- detailed CAPE comparison (tables/engine_cape_*.csv, fig_engines.cape_detail)
+    ctx["engine_cape"] = []
+    if (T / "engine_cape_distribution.csv").exists():
+        rd = lambda n: pd.read_csv(T / f"engine_cape_{n}.csv")   # noqa: E731
+        PN = {"mlcape": "MLCAPE", "mucape": "MUCAPE"}
+        add = lambda text, df: ctx["engine_cape"].append({"text": text, "table": md(df)})   # noqa: E731
+        z = rd("metpy_zero")
+        zr = z[z["sample"] == "RAOB"].iloc[0]
+        dist = rd("distribution")
+        a = dist[dist["sample"] == "RAOB"].set_index("param")
+        b = dist[dist["sample"] == "RAOB without MetPy-zero cases"].set_index("param")
+        add(f"**MetPy failures.** On {int(zr.n_metpy_zero)} QC-pass RAOBs ({zr.pct:.2f}%) MetPy returns MUCAPE = 0 while "
+            "its own MLCAPE is at least 100 J/kg and SHARPlib, given the same profile and the same parcel search, finds "
+            "MUCAPE ≥ 100 J/kg. These are MetPy failures, not package "
+            f"differences. Sites: {zr.sites}. They cause the largest differences in the tables below (up to "
+            f"{a.loc['mucape', 'max']:.0f} J/kg).",
+            z.rename(columns={"n_metpy_zero": "n MetPy failures", "pct": "%"}).round(3))
+        t = dist[["sample", "param", "n", "mean", "sd", "loa_lo", "loa_hi", "p05", "p50", "p95", "p01", "p99", "min",
+                  "max", "n_absdiff_gt300", "n_absdiff_gt1000"]].copy()
+        t["param"] = t.param.map(PN)
+        add("**Distribution of the difference** (J/kg; loa = mean ± 1.96 SD, the 95% limits of agreement). Without "
+            f"the MetPy failures the MLCAPE limits go from [{a.loc['mlcape', 'loa_lo']:.0f}, "
+            f"{a.loc['mlcape', 'loa_hi']:.0f}] to [{b.loc['mlcape', 'loa_lo']:.0f}, {b.loc['mlcape', 'loa_hi']:.0f}] "
+            f"and MUCAPE from [{a.loc['mucape', 'loa_lo']:.0f}, {a.loc['mucape', 'loa_hi']:.0f}] to "
+            f"[{b.loc['mucape', 'loa_lo']:.0f}, {b.loc['mucape', 'loa_hi']:.0f}].", t.round(1))
+        zz = rd("zero_agreement")
+        zz["param"] = zz.param.map(PN)
+        add("**Zero vs non-zero.** Share of soundings where both packages give zero CAPE, or only one gives CAPE > 0, "
+            "with the size of that one-sided CAPE (J/kg). When only SHARPlib finds CAPE it is usually a sliver.",
+            zz.round(1))
+        bp = rd("both_positive")
+        bp["param"] = bp.param.map(PN)
+        add("**Where both are positive.** Relative difference = difference / mean of the two (%); pct_rel_gtX = share "
+            "differing by more than X%.", bp.round(2))
+        bm = rd("by_magnitude")
+        bm["param"] = bm.param.map(PN)
+        add("**By CAPE magnitude** (RAOB; bin = mean of the two, J/kg). SHARPlib runs slightly higher at low CAPE and "
+            "slightly lower at high CAPE, within a few percent of the value.", bm.round(1))
+        th = rd("threshold")
+        th["param"] = th.param.map(PN)
+        add(f"**Classification at {th.threshold.iloc[0]:.0f} J/kg** (RAOB; the convective-environment threshold): "
+            f"agreement {th.agreement_pct.min():.2f}–{th.agreement_pct.max():.2f}%.", th.round(2))
+        vf = rd("verification")
+        vf["param"] = vf.param.map(PN)
+        add("**Effect on the verification** (GRIB interp, all leads, per forecast–RAOB pair; err_change = model − obs "
+            "error with SHARPlib minus with MetPy, J/kg; sign flip = the error changes sign where |error| > 50 J/kg).",
+            vf.round(2))
+        rg = rd("by_regime")
+        add("**By observed regime** (RAOB; mean and median difference, J/kg, and share differing by more than "
+            "100 J/kg).", rg.round(1))
+
+    wp = T / "worst_soundings.csv"
+    if wp.exists():
+        w = pd.read_csv(wp)
+        w["time"] = pd.to_datetime(w.nominal_time, utc=True).dt.strftime("%Y-%m-%d %HZ")
+        tb = w[w["rank"] <= 5][["variable", "rank", "icao", "time", "score", "mean_err", "regime"]].round(2)
+        ctx["tbl_worst"] = ("*Table: the five largest-error soundings per variable (all 20 per variable, with figures, "
+                            "are in tables/worst_soundings.csv and figures/worst/).*\n\n" + md(tb))
+        ctx["worst_text"] = (
+            "For each base variable, every QC-pass sounding is scored by the RMS model − obs error over 0–12 km AGL "
+            "(GRIB interp), averaged over the GRIB leads (at least four). A high score means every forecast valid at "
+            "that time was wrong, not one run. The 20 highest per variable are plotted as a skew-T and hodograph "
+            "with all leads coloured from light (3 h) to dark (72 h), plus the error profile. The #1 case per "
+            "variable is shown below. These are the extremes, not typical soundings: they show where the model fails "
+            "most. Some may be observation problems that passed QC, such as a humidity sensor that reads near "
+            "saturation through the whole upper troposphere (D-112 checks saturation over water only); the table "
+            "lists each RAOB's deepest saturated layers over water and ice to help spot them.")
+
+
+def surface_section(ctx, T, F, rel):
+    """§4.11 screen-level verification (D-022; tables/surface_*.csv from fig_surface.py)."""
+    ctx["surface_text"] = "*(surface analysis not run yet: scripts/analysis/fig_surface.py)*"
+    ctx["tbl_surface"] = ctx["tbl_surface_aloft"] = ""
+    ctx["surface_figs"] = []
+    sp = T / "surface_stats.csv"
+    if not sp.exists():
+        return
+    st = pd.read_csv(sp)
+    lab = {("grib", "interp"): "GRIB interp", ("grib", "near1"): "GRIB nearest", ("bufkit", "nearest"): "BUFKIT",
+           ("bufkit_tm", "nearest"): "BUFKIT time-matched"}
+    s = st[(st.subset == "all") & st.lead_h.isin([12, 24, 48, 72]) & (st.variable != "wdir_deg")].copy()
+    s["estimate"] = [lab.get((a, b), f"{a} {b}") for a, b in zip(s.source, s.point)]
+    s["variable"] = s.variable.map(SHORT)
+    s["bias [CI]"] = [f"{r.bias:+.2f} [{r.ci_lo:+.2f}, {r.ci_hi:+.2f}]" if np.isfinite(r.ci_lo) else f"{r.bias:+.2f}"
+                      for _, r in s.iterrows()]
+    ctx["tbl_surface"] = ("*Table: screen-level error vs the RAOB surface ob, QC-pass RAOBs. Units: °C, g/kg, m/s. "
+                          "Full table (with launch-hour and |Δz| ≤ 50 m subsets): `tables/surface_stats.csv`.*\n\n"
+                          + md(s[["variable", "estimate", "lead_h", "n", "obs_mean", "model_mean", "bias [CI]", "mae",
+                                  "rmse"]].round(2)))
+    g = st[(st.source == "grib") & (st.point == "interp")]
+    def b(v, L, sub="all"):
+        r = g[(g.variable == v) & (g.lead_h == L) & (g.subset == sub)]
+        return r.iloc[0] if len(r) else None
+    parts = []
+    for v, name, u in (("dwpt_c", "dew point", "°C"), ("temp_c", "temperature", "°C"), ("wspd_ms", "wind speed", "m/s")):
+        r24, r72 = b(v, 24), b(v, 72)
+        if r24 is not None and r72 is not None:
+            parts.append(f"the 2 m/10 m {name} bias is {r24.bias:+.2f} {u} [{r24.ci_lo:+.2f}, {r24.ci_hi:+.2f}] at 24 h "
+                         f"and {r72.bias:+.2f} {u} at 72 h")
+    hrs = []
+    for h in ("00", "12", "18"):
+        r = b("dwpt_c", 24, f"hour_{h}")
+        if r is not None:
+            hrs.append(f"{h}Z {r.bias:+.2f}")
+    txt = ("The screen level (model 2 m T, Td, mixing ratio and 10 m wind) is verified here against the RAOB surface "
+           "observation, separately from the sounding analysis, which starts at 100 m AGL and never uses these values "
+           "(D-022). For GRIB interp, " + "; ".join(parts) + ".")
+    if hrs:
+        txt += f" The 24 h dew-point bias by launch hour is {', '.join(hrs)} °C."
+    dz = b("dwpt_c", 24, "dz_le50m")
+    if dz is not None and b("dwpt_c", 24) is not None:
+        txt += (f" Limiting the sample to model–station elevation differences of 50 m or less gives "
+                f"{dz.bias:+.2f} °C (n={int(dz.n)}), so terrain mismatch is "
+                f"{'not ' if abs(dz.bias - b('dwpt_c', 24).bias) < 0.2 else ''}a large part of it.")
+    ap = T / "surface_vs_aloft.csv"
+    if ap.exists():
+        a = pd.read_csv(ap)
+        a = a[(a.source == "grib") & (a.lead_h == 24) & a.level.isin([0, 100, 200, 500, 1000])]
+        if len(a):
+            w = a.pivot_table(index="variable", columns="level", values="bias").round(2)
+            w.columns = ["screen" if c == 0 else f"{c} m" for c in w.columns]
+            w.index = [SHORT.get(i, i) for i in w.index]
+            ctx["tbl_surface_aloft"] = ("*Table: bias at the screen level and at heights in the lowest kilometre, the "
+                                        "same GRIB interp soundings at 24 h (100 m is often missing for GRIB: the "
+                                        "lowest isobaric level is usually above it).*\n\n"
+                                        + md(w.reset_index().rename(columns={"index": "variable"})))
+            txt += (" The figures and table below compare the screen-level bias with the sounding bias in the lowest "
+                    "kilometre on the same soundings, which shows how much of a near-surface error is confined to the "
+                    "screen level.")
+    txt += (" Truth is the launch-site surface ob at the RAOB time (Option 1). METAR verification at all hours is "
+            "planned as the next step (D-022).")
+    ctx["surface_text"] = txt
+    for f in ("surface_bias_vs_lead.png", "surface_by_hour.png", "surface_vs_aloft_grib.png", "surface_vs_aloft_bufkit.png",
+              "surface_map_grib-interp.png"):
+        if (F / "surface" / f).exists():
+            ctx["surface_figs"].append(rel(F / "surface" / f))
 
 
 def md(df, **kw):
@@ -128,9 +357,17 @@ def main():
            "derived_lead": [rel(F / f"derived/bias_vs_lead_{k}.png") for k, _ in CAPE_KEYS],
            "map_derived": [rel(F / f"maps/map_derived_{g}_grib-interp_{s}.png") for g, s in
                            (("instability", CONV_KEY), ("inhibition", CONV_KEY), ("kinematics", "all"), ("thermo", "all"))],
+           "hour_bias": rel(F / "hour/hour_bias_all_grib-interp.png"),
+           "hour_bias_augoct": rel(F / "hour/hour_bias_augoct_grib-interp.png"),
+           "engine_scatter": rel(F / "derived/engine_scatter.png"),
+           "engine_bias_conv": rel(F / "derived/engine_bias_conv.png"),
+           "worst": [rel(p) for v in ("temp_c", "dwpt_c", "mixr_gkg", "wspd_ms")
+                     for p in sorted((F / "worst" / v).glob("rank01_*.png"))],
            "regime": [rel(F / f"regime/regime_{n}_grib-interp.png")
                       for n in ("sfc_temp", "mixr_01", "wspd_5_10", "mlcape")]}
     ctx["fig"] = fig
+    hour_engine_worst(ctx, T)
+    surface_section(ctx, T, F, rel)
 
     # ---------------- derived-parameter station maps (D-017)
     sdp = T / "station_derived_stats.csv"
@@ -193,7 +430,7 @@ def main():
     obs_ml = CAPE_KEYS[0][0]
     ds = pd.read_csv(ds_p) if ds_p.exists() else pd.DataFrame()
     for L in (24, 72):
-        for p in ("mlcape", "sbcape"):
+        for p in ("mlcape", "mucape"):
             r = ds[(ds.source == "grib") & (ds.point == "interp") & (ds.lead_h == L) & (ds.subset == obs_ml)
                    & (ds.param == p)] if len(ds) else []
             if len(r):
@@ -212,7 +449,7 @@ def main():
 
     # ---------------- lead table (72 h featured)
     rows = []
-    for v, lay in [("temp_c", "0-1km"), ("dwpt_c", "0-1km"), ("temp_c", "500hPa"), ("wspd_ms", "250hPa")]:
+    for v, lay in [("temp_c", "0.1-1km"), ("dwpt_c", "0.1-1km"), ("temp_c", "500hPa"), ("wspd_ms", "250hPa")]:
         r = {"variable": f"{SHORT[v]} {lay}"}
         for L in cfg["model"]["grib"]["leads"]:
             c = pick(gi, variable=v, layer_name=lay, lead_h=L)
@@ -221,7 +458,7 @@ def main():
     ctx["tbl_lead72"] = "*Table 4. Bias (`*` significant) / MAE by lead, GRIB interp.*\n\n" + md(pd.DataFrame(rows))
 
     # ---------------- strata tables
-    st_cells = [("temp_c", "0-1km"), ("dwpt_c", "0-1km"), ("mixr_gkg", "0-1km"), ("temp_c", "500hPa"),
+    st_cells = [("temp_c", "0.1-1km"), ("dwpt_c", "0.1-1km"), ("mixr_gkg", "0.1-1km"), ("temp_c", "500hPa"),
                 ("dwpt_c", "700hPa"), ("wspd_ms", "250hPa")]
     titles = {"hour": "Launch-hour class (D-413)", "month": "Month (short record; see Limitations)",
               "phase": "Model phase by initialisation time (" + " vs ".join(p["name"] for p in cfg["model_phases"])
@@ -283,7 +520,7 @@ def main():
     bp = pd.read_csv(bp_p) if bp_p.exists() and bp_p.stat().st_size > 2 else pd.DataFrame()
     if len(bp):
         b = bp[(bp.source == "grib") & (bp.point == "interp") & bp.lead_h.isin([24, 72]) &
-               bp.layer_name.isin(["0-1km", "850hPa", "500hPa", "250hPa"]) &
+               bp.layer_name.isin(["0.1-1km", "850hPa", "500hPa", "250hPa"]) &
                bp.variable.isin(["temp_c", "dwpt_c", "wspd_ms"])].copy()
         b["diff [CI]"] = [f"{r['diff']:+.2f} [{r.diff_ci_lo:+.2f}, {r.diff_ci_hi:+.2f}]{'*' if r.sig_boot else ''}"
                           for _, r in b.iterrows()]
@@ -309,7 +546,7 @@ def main():
         s = stn[(stn.source == "grib") & (stn.point == "interp") & (stn.n >= 20)]
         rows = []
         for v in ("temp_c", "dwpt_c", "mixr_gkg", "wspd_ms"):
-            for lay in ("0-1km", "850hPa", "500hPa", "250hPa"):
+            for lay in ("0.1-1km", "850hPa", "500hPa", "250hPa"):
                 for L in (24, 72):
                     d = s[(s.variable == v) & (s.layer_name == lay) & (s.lead_h == L)]
                     if d.empty:
@@ -330,7 +567,7 @@ def main():
     fe = pd.read_csv(T / "five_estimates_layer_summary.csv") if (T / "five_estimates_layer_summary.csv").exists() \
         else pd.DataFrame()
     if len(fe):
-        f2 = fe[fe.lead_h.isin([24, 72]) & fe.layer.isin(["0-1km", "1-3km", "850hPa", "500hPa"]) &
+        f2 = fe[fe.lead_h.isin([24, 72]) & fe.layer.isin(["0.1-1km", "1-3km", "850hPa", "500hPa"]) &
                 fe.variable.isin(["temp_c", "dwpt_c", "wspd_ms"])]
         t = f2.pivot_table(index=["lead_h", "variable", "layer"], columns="point", values="mae").reset_index()
         cols = [c for c in ["near1", "near2", "near3", "near4", "interp", "best4"] if c in t]
@@ -341,7 +578,7 @@ def main():
     pdp = T / "five_pairdiff_layer_summary.csv"
     if pdp.exists():
         q = pd.read_csv(pdp)
-        q2 = q[q.lead_h.isin([24, 72]) & q.layer.isin(["0-1km", "1-3km", "3-6km"]) &
+        q2 = q[q.lead_h.isin([24, 72]) & q.layer.isin(["0.1-1km", "1-3km", "3-6km"]) &
                q.variable.isin(["temp_c", "dwpt_c", "wspd_ms"]) & (q.comp == "interp") & q.conv.isin(["off", "on"])]
         q2 = q2.assign(txt=[f"{r.mean_dabs:+.3f} ({100 * r.frac_levels_nearest_worse:.0f}% / "
                             f"{100 * r.frac_levels_nearest_better:.0f}%; n≈{r.n_per_level:.0f})"
@@ -393,7 +630,7 @@ def main():
     # ---------------- derived
     if len(ds):
         d2 = ds[(ds.source == "grib") & (ds.point == "interp") & ds.lead_h.isin([24, 72]) &
-                ds.param.isin(["sbcape", "mlcape", "mucape", "mlcin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm",
+                ds.param.isin(["mlcape", "mucape", "mlcin", "mucin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm",
                                "shear_0_6km_ms", "srh_0_1km_m2s2"])].copy()
         d2["bias [CI]"] = [f"{r.bias:+.3g} [{r.ci_lo:+.3g}, {r.ci_hi:+.3g}]" if np.isfinite(r.ci_lo) else f"{r.bias:+.3g}"
                            for _, r in d2.iterrows()]
@@ -405,7 +642,11 @@ def main():
         ctx["derived_text"] = ("Laflin (2013) found RAP 6–12 h forecasts under-predicting SBCAPE in about 82% of "
                                "preconvective cases, with a boundary-layer dry bias. The table repeats that "
                                f"comparison for the {MODEL_NAME} (GRIB interp; QC-pass RAOBs without a suspect surface "
-                               "pressure). `pct_under` is the share of cases the model under-forecasts.")
+                               "pressure) with MLCAPE and MUCAPE. SBCAPE is not verified here (D-022): its parcel is the "
+                               "model 2 m value, which is verified on its own in §4.11, so a screen-level error would "
+                               "otherwise be counted twice. The MU parcel is searched from 100 m AGL upward (for a "
+                               "model profile, from its lowest native level if that is higher), for the RAOB and the "
+                               "model alike. `pct_under` is the share of cases the model under-forecasts.")
         # D-014: CAPE bias under each convective-environment selection
         d3 = ds[(ds.source == "grib") & (ds.point == "interp") & ds.lead_h.isin([24, 72]) &
                 ds.param.isin(["mlcape", "mucape"]) & ds.subset.isin(["all"] + [k for k, _ in CAPE_KEYS])].copy()

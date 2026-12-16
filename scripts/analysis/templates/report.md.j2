@@ -45,9 +45,14 @@ map `figures/maps/map_stations_sample_size.png`.*
 * **Matching.** Every RAOB is paired with every {{ model_name }} profile valid at its UWyo nominal time (D-400; launch offset
   D-104/D-405). Errors are **model − observation** throughout (D-412).
 * **Vertical grids.** All profiles are interpolated, without extrapolation, onto 0–16 km AGL every 100 m (following
-  MacDonald and Nowotarski 2023) and onto 24 standard pressure levels (D-401–D-404). AGL level 0 is the screen level
-  for every source (D-402). Variables: T, Td, mixing ratio, wind speed and direction (direction only where the obs
-  speed is ≥ 5 kt), u, v, and geopotential height on pressure levels.
+  MacDonald and Nowotarski 2023) and onto 24 standard pressure levels (D-401–D-404). Variables: T, Td, mixing ratio,
+  wind speed and direction (direction only where the obs speed is ≥ 5 kt), u, v, and geopotential height on pressure
+  levels.
+* **Sounding vs surface analysis** (D-022). The sounding analysis starts at **100 m AGL**: model values below the
+  lowest native model level (BUFKIT ≈ 13 m; GRIB the lowest above-ground isobaric level, median ≈ 120 m) are not
+  verified, so no sounding error is a model 2 m / 10 m value or an interpolation toward one. The first layer is
+  therefore 0.1–1 km. The screen level (model 2 m T/Td/mixing ratio and 10 m wind against the RAOB surface ob) is
+  verified separately in §4.11.
 * **Five estimates.** For GRIB, the 4 surrounding grid points are ranked by distance from the RAOB site
   (nearest, 2nd, 3rd, farthest), and the bilinear point is added (D-300, D-406). A best-of-4 "oracle" (the corner
   with the smallest |error| at each level) is a lower bound only, because it uses the observation. The BUFKIT
@@ -65,8 +70,10 @@ map `figures/maps/map_stations_sample_size.png`.*
   model phase and breakpoint segment by **initialisation** time (D-002, D-506), observed-sounding regime (D-006,
   D-411), RAOB QC (pass / all / fail, D-007), and the model convective flag (D-410). Default sample: QC-pass RAOBs.
 * **Spatial.** No regions are defined (D-005). Errors are mapped per station (layer mean per sounding; D-503).
-* **Derived parameters** (D-408/409): SB/ML/MU CAPE and CIN, LCL, lapse rates, PW, shear, SRH and freezing level,
-  computed with MetPy on the common grid for obs and model alike. RAOBs flagged `obs_psfc_suspect` are excluded (D-414, D-507).
+* **Derived parameters** (D-408/409): ML/MU CAPE and CIN, LCL, lapse rates, PW, shear, SRH and freezing level,
+  computed with MetPy on the common grid for obs and model alike. The derived-parameter profiles keep the screen level
+  as their lowest point (D-402), but the most-unstable parcel is searched only from 100 m AGL up (and, for a model
+  profile, from its lowest native level if higher), and SBCAPE/SBCIN are not verified (D-022). RAOBs flagged `obs_psfc_suspect` are excluded (D-414, D-507).
 * **f000** (BUFKIT only) is reported as an analysis-fit check, never as forecast skill (D-008).
 
 ## 4. Results
@@ -117,9 +124,22 @@ Bias profiles for each stratification are in `{{ out_rel }}/figures/strata/` (GR
 
 {{ tbl_breakpoints }}
 
+#### Launch hour: 00Z vs 12Z vs 18Z (D-019)
+
+{{ hour_text }}
+
+{{ tbl_hour }}
+
+{{ hour_timing_text }}
+
+{{ tbl_hour_timing }}
+
+![hour bias]({{ fig.hour_bias }})
+![hour bias Aug-Oct]({{ fig.hour_bias_augoct }})
+
 ### 4.5 Spatial patterns
 
-Per-station bias maps (layers 0–1 km AGL, 850, 700, 500 and 250 hPa; leads 12/24/48/72 h) are in
+Per-station bias maps (layers 0.1–1 km AGL, 850, 700, 500 and 250 hPa; leads 12/24/48/72 h) are in
 `{{ out_rel }}/figures/maps/`. {{ map_text }}
 
 ![map T]({{ fig.map_t }})
@@ -175,10 +195,30 @@ are in the same folder; every station value is in `tables/station_derived_stats.
 ![derived lead]({{ f }})
 {% endfor %}
 
+#### Does the package matter? MetPy vs SHARPlib (D-018)
+
+{{ engine_text }}
+
+{{ tbl_engine }}
+
+![engine scatter]({{ fig.engine_scatter }})
+![engine bias]({{ fig.engine_bias_conv }})
+
+{% if engine_cape %}
+##### Detailed CAPE comparison (SHARPlib − MetPy)
+
+{% for t in engine_cape %}
+{{ t.text }}
+
+{{ t.table }}
+
+{% endfor %}
+{% endif %}
+
 ### 4.8 Bias by environment (D-015)
 
-Errors binned by the value of a physical parameter: 0–1 km biases by surface temperature, 0–1 km mixing-ratio bias
-by 0–1 km mixing ratio, 5–10 km wind-speed bias by 5–10 km wind speed, and CAPE bias by MLCAPE (GRIB interp shown;
+Errors binned by the value of a physical parameter: 0.1–1 km biases by surface temperature, 0.1–1 km mixing-ratio
+bias by 0.1–1 km mixing ratio, 5–10 km wind-speed bias by 5–10 km wind speed, and CAPE bias by MLCAPE (GRIB interp shown;
 BUFKIT figures and every bin, with n, CI and Wilcoxon p, are in `tables/regime_bin_stats.csv`). Each is binned twice,
 on the observed and on the forecast value. Selecting on one side alone tilts the error with the bin value
 (regression to the mean): down when binned on the observation, up when binned on the forecast. A dependence that
@@ -188,9 +228,31 @@ appears in both panels belongs to the model.
 ![regime]({{ f }})
 {% endfor %}
 
-### 4.9 Analysis fit (f000; not forecast skill, D-008)
+### 4.9 The largest-error soundings (D-020)
+
+{{ worst_text }}
+
+{{ tbl_worst }}
+
+{% for f in fig.worst %}
+![worst]({{ f }})
+{% endfor %}
+
+### 4.10 Analysis fit (f000; not forecast skill, D-008)
 
 {{ f000_text }}
+
+### 4.11 Surface (screen-level) verification (D-022)
+
+{{ surface_text }}
+
+{{ tbl_surface }}
+
+{{ tbl_surface_aloft }}
+
+{% for f in surface_figs %}
+![surface]({{ f }})
+{% endfor %}
 
 ## 5. Limitations
 
@@ -202,9 +264,13 @@ appears in both panels belongs to the model.
 * **BUFKIT point offsets.** The BUFKIT column is the native-grid point nearest the site list location, not the
   RAOB. {{ lim_bufkit }} It is therefore a different estimate from the GRIB nearest corner (D-203, D-309).
 * **GRIB vertical resolution.** GRIB profiles come from isobaric levels every 25 hPa (≈ 250 m near the surface,
-  ≈ 500 m+ aloft) plus the 2 m/10 m screen level. The 100 m AGL grid interpolates between them, so thin inversions
+  ≈ 500 m+ aloft); the GRIB sounding begins at the lowest above-ground isobaric level, so the lowest one or two
+  100 m levels are often missing for GRIB (D-022). The 100 m AGL grid interpolates between them, so thin inversions
   and moist or dry layers are smoothed in the GRIB estimate but not in the 1-s RAOB. This adds representativeness
   error, especially in the boundary layer (D-303, D-402).
+* **Screen-level truth.** The surface analysis uses the RAOB launch-site surface ob, at two times a day and at the
+  RAOB sites only. Station siting, the 2 m vs launch-site instrument heights and terrain mismatch (no lapse-rate
+  correction, D-401) all enter it.
 * **f000 is not independent.** RAOBs are assimilated (D-008).
 * **Launch time and drift.** Model profiles are valid at the nominal hour, while balloons launch 30–60 min earlier
   and drift downstream. {{ lim_drift }} The model column is fixed at the launch site (D-104, D-405).

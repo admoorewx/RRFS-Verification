@@ -82,8 +82,12 @@ PLEV_LUT = np.full(1101, -1, np.int32)
 PLEV_LUT[PLEV_LEVELS] = np.arange(len(PLEV_LEVELS))
 
 # layers for the per-sounding layer table, maps and summary tables (D-505)
+# Sounding analysis starts at 100 m AGL (D-022): the screen level (model 2 m / 10 m, RAOB surface ob) is verified
+# separately in the surface analysis (fig_surface.py), and the pairing no longer writes model errors below the lowest
+# native model level. The first layer is therefore 100-1000 m.
+SOUNDING_MIN_AGL_M = 100
 LAYERS = [  # name, vtype, lo, hi (AGL m, inclusive lo for the first layer) or plev hPa
-    ("0-1km", "agl", 0, 1000), ("1-3km", "agl", 1000, 3000), ("3-6km", "agl", 3000, 6000),
+    ("0.1-1km", "agl", SOUNDING_MIN_AGL_M, 1000), ("1-3km", "agl", 1000, 3000), ("3-6km", "agl", 3000, 6000),
     ("6-10km", "agl", 6000, 10000), ("10-16km", "agl", 10000, 16000),
     ("925hPa", "plev", 925, 925), ("850hPa", "plev", 850, 850), ("700hPa", "plev", 700, 700),
     ("500hPa", "plev", 500, 500), ("300hPa", "plev", 300, 300), ("250hPa", "plev", 250, 250),

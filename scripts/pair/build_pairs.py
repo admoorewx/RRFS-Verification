@@ -15,6 +15,16 @@ Steps (all incremental, all idempotent):
   3. consolidate  : derived.parquet (obs + model + model-minus-obs differences + regimes), regimes.parquet,
                     pairs_index.parquet, counts.
 
+Derived-parameter engines (D-018; config derived_engines.use = metpy | sharplib | both): each engine has its own
+caches (MetPy: cache/obs/*.npz 'derived' and cache/derived/; SHARPlib: cache/obs_sharplib/ and cache/derived_sharplib/).
+The first engine is primary: its values fill the plain columns of derived.parquet (and drive the regimes). With more
+than one engine, every engine also gets <engine>_<param> and d_<engine>_<param> columns. Adding an engine later does
+not re-pair: a date whose fingerprint is unchanged is revisited only to compute the missing engine (no error tables
+are rewritten). The engine setting is not part of the pairing fingerprint.
+Engine versions (D-022): each date's state records the version tag of every engine's cached values; changing an
+engine's code (derived.DERIVED_VERSION, derived_sharplib.VERSION) recomputes only the derived parameters, again with
+no re-pairing. For MetPy, profiles cached by PREV_VERSION keep their values except CHANGED_SINCE_PREV.
+
 Run:  ~/miniconda3/envs/rrfs_verif/bin/python scripts/pair/build_pairs.py [--workers N] [--dates 2026-08-13,...]
 """
 from __future__ import annotations
@@ -41,8 +51,13 @@ from scripts.common.config import load_config, mpath, project_path  # noqa: E402
 from scripts.common import thermo  # noqa: E402
 from scripts.common.vertical import interp_nogap, monotonic_mask  # noqa: E402
 from scripts.pair import derived as dmod  # noqa: E402
+from scripts.pair import derived_sharplib as smod  # noqa: E402
 
-CODE_VERSION = "pair-1.0"   # bump to force every unit to be recomputed
+CODE_VERSION = "pair-1.1"   # bump to force every unit to be recomputed; 1.1: error grids without the screen level (D-022)
+# The pairing fingerprint and the RAOB content hash once included derived.DERIVED_VERSION ("d2"). Since D-022 they
+# keep that frozen value: a derived-engine change no longer re-pairs anything. Each date's state records the engine
+# version tags instead (engine_tags), and only the derived parameters of an out-of-date engine are recomputed.
+PAIRING_DERIVED_TAG = "d2"
 
 # variable slots of the gridded arrays
 # AGL arrays : 0 p_hpa, 1 temp_c, 2 dwpt_c, 3 mixr_gkg, 4 u_ms, 5 v_ms, 6 t_rel_s (obs only: time - nominal)
@@ -105,6 +120,40 @@ def h8(*parts) -> str:
     return h.hexdigest()
 
 
+ENGINE_NAMES = ("metpy", "sharplib")
+
+
+def engines(cfg) -> list[str]:
+    """Derived-parameter engines in use, primary first (config derived_engines.use: metpy | sharplib | both | list)."""
+    use = (cfg.get("derived_engines") or {}).get("use", ["metpy"])
+    if isinstance(use, str):
+        use = ["metpy", "sharplib"] if use == "both" else [use]
+    bad = set(use) - set(ENGINE_NAMES)
+    if bad or not use:
+        raise ValueError(f"derived_engines.use: unknown {sorted(bad)} (choose from {ENGINE_NAMES} or 'both')")
+    return list(dict.fromkeys(use))
+
+
+def engine_fn(eng):
+    return dmod.compute if eng == "metpy" else smod.compute
+
+
+def engine_tag(eng):
+    return dmod.DERIVED_VERSION if eng == "metpy" else smod.version_tag()
+
+
+def legacy_engine_tags(engs) -> dict:
+    """Engine tags of a date state written before D-022 (no engine_tags): MetPy d2, SHARPlib s1."""
+    from nwsspc.sharp import calc
+    tags = {"metpy": "d2", "sharplib": f"s1-sharplib{calc.__version__}"}
+    return {e: tags[e] for e in engs if e in tags}
+
+
+def engine_dir(eng):
+    """Model derived cache folder (MetPy keeps its original name)."""
+    return "derived" if eng == "metpy" else f"derived_{eng}"
+
+
 def file_sig(p: Path) -> str:
     st = p.stat()
     return f"{p.name}:{st.st_size}:{int(st.st_mtime)}"
@@ -120,7 +169,7 @@ def grids(cfg):
 def cfg_hash(cfg):
     sub = {k: cfg.get(k) for k in ("vertical", "errors", "model_phases")}
     sub["pairs"] = {k: v for k, v in cfg["pairs"].items() if k not in ("workers",)}
-    return h8(json.dumps(sub, sort_keys=True, default=str), CODE_VERSION, dmod.DERIVED_VERSION)
+    return h8(json.dumps(sub, sort_keys=True, default=str), CODE_VERSION, PAIRING_DERIVED_TAG)
 
 
 def phase_of(init_ns: np.ndarray, cfg) -> np.ndarray:
@@ -170,11 +219,16 @@ def grid_obs(df: pd.DataFrame, nominal_ns: int, Z, PLEV, gaps) -> tuple[np.ndarr
     return A.astype("f4"), B.astype("f4")
 
 
-def grid_model(z_agl, p, t, td, q, u, v, sfc: dict, Z, PLEV) -> tuple[np.ndarray, np.ndarray]:
-    """One model column (above-ground levels only) -> (AGL[7,nz], PLEV[7,np]).
+def grid_model(z_agl, p, t, td, q, u, v, sfc: dict, Z, PLEV):
+    """One model column (above-ground levels only) -> (A, B, A_err, B_err, z_bot_thermo_m).
 
-    The surface (2 m T/Td/q at z=2 m, 10 m wind at z=10 m, psfc) is prepended (D-402). AGL level 0 is the
-    screen level: it takes the 2 m / 10 m values directly. No extrapolation below the surface or above the top.
+    A (AGL[7,nz]) and B (PLEV[7,np]): the surface (2 m T/Td/q at z=2 m, 10 m wind at z=10 m, psfc) is prepended
+    (D-402) and AGL level 0 is the screen level. A feeds the derived parameters.
+    A_err / B_err: the same grids for the sounding error analysis (D-022): every level below the lowest native
+    model level is NaN (thermo below the lowest thermo level, wind below the lowest wind level), so no error
+    value is the screen level itself or an interpolation toward it. The screen level is verified separately
+    (surface analysis). z_bot_thermo_m: height AGL of the lowest native thermo level (NaN if none).
+    No extrapolation below the surface or above the top.
     """
     o = np.argsort(z_agl)
     z_agl, p, t, td, q, u, v = (np.asarray(a, "f8")[o] for a in (z_agl, p, t, td, q, u, v))
@@ -212,7 +266,18 @@ def grid_model(z_agl, p, t, td, q, u, v, sfc: dict, Z, PLEV) -> tuple[np.ndarray
     B[I_W] = interp_nogap(-np.log(pt), wt, xt)
     B[I_U] = interp_nogap(-np.log(pw_), uw, xt)
     B[I_V] = interp_nogap(-np.log(pw_), vw, xt)
-    return A.astype("f4"), B.astype("f4")
+    # error grids: nothing below the lowest native level (D-022)
+    zt0 = z_agl[kt][0] if kt.any() else np.inf
+    zw0 = z_agl[kw][0] if kw.any() else np.inf
+    pt0 = p[kt][0] if kt.any() else -np.inf
+    pw0 = p[kw][0] if kw.any() else -np.inf
+    Ae, Be = A.copy(), B.copy()
+    Ae[[I_T, I_TD, I_W]] = np.where(Z < zt0 - 1e-6, np.nan, Ae[[I_T, I_TD, I_W]])
+    Ae[[I_U, I_V]] = np.where(Z < zw0 - 1e-6, np.nan, Ae[[I_U, I_V]])
+    Be[[I_Z, I_T, I_TD, I_W]] = np.where(PLEV > pt0 + 1e-6, np.nan, Be[[I_Z, I_T, I_TD, I_W]])
+    Be[[I_U, I_V]] = np.where(PLEV > pw0 + 1e-6, np.nan, Be[[I_U, I_V]])
+    return (A.astype("f4"), B.astype("f4"), Ae.astype("f4"), Be.astype("f4"),
+            float(zt0) if np.isfinite(zt0) else np.nan)
 
 
 # ------------------------------------------------------------------------------------- variable matrices
@@ -239,13 +304,15 @@ def errors_of(M: np.ndarray, O: np.ndarray, plev: bool, min_spd_ms: float) -> np
 
 # ------------------------------------------------------------------------------------- step 1: obs cache
 def obs_part_job(args):
-    part, cache_path, meta_rows, Zl, Pl, gaps, dcfg, fp = args
+    part, cache_path, meta_rows, Zl, Pl, gaps, dcfg, fp, do_metpy = args
     old = {}
     if cache_path.exists():
         try:
             o = np.load(cache_path, allow_pickle=False)
-            for h, d in zip(o["hash"], o["derived"]):
-                old[h] = d
+            tag = str(o["derived_tag"]) if "derived_tag" in o.files else PAIRING_DERIVED_TAG
+            if tag == dmod.DERIVED_VERSION:                   # cached MetPy values are current
+                for h, d in zip(o["hash"], o["derived"]):
+                    old[h] = d
         except Exception:
             old = {}
     lv = pd.read_parquet(part)
@@ -254,19 +321,22 @@ def obs_part_job(args):
     for nom, g in lv.groupby("nominal_time", sort=True):
         nom_ns = int(to_ns([nom])[0])
         A, B = grid_obs(g, nom_ns, Zl, Pl, gaps)
-        h = h8(A.tobytes(), B.tobytes(), json.dumps(dcfg, sort_keys=True), dmod.DERIVED_VERSION)
-        if h in old:
+        h = h8(A.tobytes(), B.tobytes(), json.dumps(dcfg, sort_keys=True), PAIRING_DERIVED_TAG)   # content hash
+        if h in old and np.isfinite(old[h]).any():          # all-NaN = not computed (MetPy off) -> recompute
             d = old[h]
-        else:
+        elif do_metpy:
             r = dmod.compute(Zl, A[I_P], A[I_T], A[I_TD], A[I_U], A[I_V], dcfg)
             d = np.array([r[k] for k in dmod.PARAMS], "f8")
             n_new += 1
+        else:
+            d = np.full(len(dmod.PARAMS), np.nan)
         wmo_l.append(int(g["wmo"].iloc[0])); nom_l.append(nom_ns); hs.append(h)
         As.append(A); Bs.append(B); Ds.append(d)
     tmp = cache_path.with_suffix(".tmp.npz")
     np.savez(tmp, wmo=np.array(wmo_l, "i4"), nominal_ns=np.array(nom_l, "i8"), hash=np.array(hs, "U16"),
              agl=np.array(As, "f4").reshape(-1, NV, len(Zl)), plev=np.array(Bs, "f4").reshape(-1, NV, len(Pl)),
-             derived=np.array(Ds, "f8").reshape(-1, len(dmod.PARAMS)), fp=np.array(fp))
+             derived=np.array(Ds, "f8").reshape(-1, len(dmod.PARAMS)), fp=np.array(fp),
+             metpy_done=np.array(bool(do_metpy)), derived_tag=np.array(dmod.DERIVED_VERSION))
     os.replace(tmp, cache_path)
     return part.name, len(hs), n_new
 
@@ -278,22 +348,79 @@ def build_obs_cache(cfg, obs_dir: Path, out: Path, workers: int):
     cdir = out / "cache" / "obs"
     cdir.mkdir(parents=True, exist_ok=True)
     ch = cfg_hash(cfg)
+    do_metpy = "metpy" in engines(cfg)
     jobs = []
     for part in sorted((obs_dir / "soundings.parquet").glob("*.parquet")):
         cp = cdir / (part.stem + ".npz")
         fp = h8(file_sig(part), ch)
         if cp.exists():
             try:
-                if str(np.load(cp)["fp"]) == fp:
+                o = np.load(cp)
+                done = bool(o["metpy_done"]) if "metpy_done" in o.files else True
+                tag = str(o["derived_tag"]) if "derived_tag" in o.files else PAIRING_DERIVED_TAG
+                if str(o["fp"]) == fp and (not do_metpy or (done and tag == dmod.DERIVED_VERSION)):
                     continue
             except Exception:
                 pass
-        jobs.append((part, cp, None, Zl, Pl, gaps, dcfg, fp))
+        jobs.append((part, cp, None, Zl, Pl, gaps, dcfg, fp, do_metpy))
     print(f"[obs cache] {len(jobs)} obs parts to (re)grid", flush=True)
     if jobs:
         with ProcessPoolExecutor(max(1, workers)) as ex:
             for name, n, n_new in ex.map(obs_part_job, jobs):
                 print(f"  {name}: {n} soundings ({n_new} derived computed)", flush=True)
+
+
+def build_obs_engine_cache(cfg, out: Path, eng: str):
+    """Non-MetPy engine values for every cached obs sounding (cache/obs_<eng>/<part>.npz), from the gridded
+    profiles in the MetPy obs cache. Rebuilt per part when the part or the engine changes; reused per sounding hash."""
+    Zl, _ = grids(cfg)
+    dcfg = cfg["pairs"]["derived"]
+    fn, tag = engine_fn(eng), engine_tag(eng)
+    edir = out / "cache" / f"obs_{eng}"
+    edir.mkdir(parents=True, exist_ok=True)
+    n_parts = n_new = 0
+    for f in sorted((out / "cache" / "obs").glob("*.npz")):
+        if f.name.endswith(".tmp.npz"):
+            continue
+        o = np.load(f)
+        fp = h8(str(o["fp"]), json.dumps(dcfg, sort_keys=True), tag)
+        cp = edir / f.name
+        old = {}
+        if cp.exists():
+            try:
+                e = np.load(cp)
+                if str(e["fp"]) == fp and len(e["hash"]) == len(o["hash"]):
+                    continue
+                old = dict(zip(e["hash"], e["derived"]))
+            except Exception:
+                old = {}
+        D = []
+        for h, A in zip(o["hash"], o["agl"]):
+            if h in old:
+                D.append(old[h])
+            else:
+                r = fn(Zl, A[I_P], A[I_T], A[I_TD], A[I_U], A[I_V], dcfg)
+                D.append(np.array([r[k] for k in dmod.PARAMS], "f8"))
+                n_new += 1
+        tmp = cp.with_suffix(".tmp.npz")
+        np.savez(tmp, hash=o["hash"], derived=np.array(D, "f8").reshape(-1, len(dmod.PARAMS)), fp=np.array(fp))
+        os.replace(tmp, cp)
+        n_parts += 1
+    print(f"[obs cache {eng}] {n_parts} parts updated, {n_new} soundings computed", flush=True)
+
+
+def load_obs_engine(out: Path, eng: str, ob_hash: np.ndarray) -> np.ndarray:
+    """Engine values aligned with load_obs_cache()'s rows (NaN where missing)."""
+    if eng == "metpy":
+        raise ValueError("MetPy values are in load_obs_cache()['derived']")
+    look = {}
+    for f in sorted((out / "cache" / f"obs_{eng}").glob("*.npz")):
+        if f.name.endswith(".tmp.npz"):
+            continue
+        e = np.load(f)
+        look.update(zip(e["hash"], e["derived"]))
+    nan = np.full(len(dmod.PARAMS), np.nan)
+    return np.array([look.get(h, nan) for h in ob_hash], "f8").reshape(-1, len(dmod.PARAMS))
 
 
 def load_obs_cache(out: Path):
@@ -540,7 +667,9 @@ def oracle_spread(Mv, Ov, E, groups, plev):
 
 
 def process_date(args):
-    (date, obs_bundle, grib_files, bk_files, cfg, out, fp, bkmap, gdist) = args
+    (date, obs_bundle, grib_files, bk_files, cfg, out, fp, bkmap, gdist, mode, todo_eng, have_eng) = args
+    # mode "full": pair the date and compute every engine in todo_eng; mode "engines": the pairs are current,
+    # only compute the engines in todo_eng (no error tables or pairs cache written)
     t0 = time.time()
     Zl, Pl = grids(cfg)
     pc = cfg["pairs"]
@@ -552,20 +681,24 @@ def process_date(args):
     for w, n in zip(ob["wmo"], ob["nominal_ns"]):
         need[int(n)].add(int(w))
     profs = load_grib_for(grib_files, need) + load_bufkit_for(bk_files, need, pc.get("time_matched_bufkit", True))
-    # grid every model profile
+    # grid every model profile. P entries: (meta, A_err, B_err, A_full); the error grids have nothing below the
+    # lowest native model level, A_full (screen level prepended) feeds the derived parameters and the surface
+    # columns (D-022)
     P = []
     for pr in profs:
-        A, B = grid_model(pr["z"], pr["p"], pr["t"], pr["td"], pr["q"], pr["u"], pr["v"], pr["sfc"], Zl, Pl)
+        A, B, Ae, Be, zbot = grid_model(pr["z"], pr["p"], pr["t"], pr["td"], pr["q"], pr["u"], pr["v"], pr["sfc"],
+                                        Zl, Pl)
         m = pr["meta"]
         m["si"] = sidx.get((m["wmo"], m["valid_ns"]))
-        P.append((m, A, B))
+        m["z_bot_m"] = zbot
+        P.append((m, Ae, Be, A))
     # time-matched BUFKIT: blend N-1h and N (same cycle) at the time the balloon passed each level
     cur = [x for x in P if x[0]["source"] == M.BUFKIT and not x[0].get("is_prev") and x[0]["si"] is not None]
     prev = {(x[0]["wmo"], x[0]["init_ns"], x[0]["valid_ns"]): x for x in P if x[0].get("is_prev")
             or (x[0]["source"] == M.BUFKIT)}
     TM = []
     if pc.get("time_matched_bufkit", True):
-        for m, A, B in cur:
+        for m, A, B, Af in cur:
             q = prev.get((m["wmo"], m["init_ns"], m["valid_ns"] - 3600 * 10**9))
             if q is None or m["lead"] < 1:
                 continue
@@ -574,13 +707,14 @@ def process_date(args):
             wb = np.clip((Bo[I_TS] + 3600.0) / 3600.0, 0, 1)
             A2 = np.where(wa >= 1, A, np.where(wa <= 0, q[1], (1 - wa) * q[1] + wa * A))
             B2 = np.where(wb >= 1, B, np.where(wb <= 0, q[2], (1 - wb) * q[2] + wb * B))
+            A2f = np.where(wa >= 1, Af, np.where(wa <= 0, q[3], (1 - wa) * q[3] + wa * Af))
             m2 = dict(m, source=M.BUFKIT_TM)
-            TM.append((m2, A2.astype("f4"), B2.astype("f4")))
+            TM.append((m2, A2.astype("f4"), B2.astype("f4"), A2f.astype("f4")))
     P = [x for x in P if x[0]["si"] is not None and not x[0].get("is_prev")] + TM
     # per-profile meta table
     qc = ob["qc"]
     rows = []
-    for m, A, B in P:
+    for m, _, _, A in P:
         si = m["si"]
         f = conv_flags(m, pc["conv_flags"])
         if m["source"].startswith("bufkit"):
@@ -596,6 +730,12 @@ def process_date(args):
         # obs surface pressure minus model surface pressure reduced (hypsometric) to the obs launch elevation
         pm0, tm0, po0 = float(A[I_P, 0]), float(A[I_T, 0]), float(ob["agl"][si][I_P, 0])
         r["model_psfc_hpa"] = pm0
+        # screen level for the surface analysis (D-022): model 2 m T/Td/w and 10 m wind, RAOB surface row
+        Ao = ob["agl"][si]
+        for nm, iv in (("p", I_P), ("t", I_T), ("td", I_TD), ("w", I_W), ("u", I_U), ("v", I_V)):
+            r[f"sfc_model_{nm}"] = float(A[iv, 0])
+            r[f"sfc_obs_{nm}"] = float(Ao[iv, 0])
+        r["z_bot_model_m"] = m.get("z_bot_m", np.nan)
         r["dpsfc_obs_minus_model_hpa"] = po0 - pm0 * np.exp(-9.80665 * (r["obs_elev_m"] - r["model_elev_m"])
                                                             / (287.04 * (tm0 + 273.15)))
         for k in ("point_refc_dbz", "point_prate_mmhr", "refc_max_10km", "refc_max_20km", "prate_max_10km",
@@ -608,7 +748,10 @@ def process_date(args):
     pairs = pd.DataFrame(rows)
     res = dict(date=date, n_obs=nS, n_prof=len(P))
     if pairs.empty:
-        _write_date(out, date, {}, {}, pd.DataFrame(), pd.DataFrame(), fp)
+        if mode == "full":
+            _write_date(out, date, {}, {}, pd.DataFrame(), {e: pd.DataFrame() for e in todo_eng}, fp, todo_eng)
+        else:
+            _write_state(out, date, fp, sorted(set(have_eng) | set(todo_eng)), have_eng)
         res["sec"] = time.time() - t0
         return res
     pairs["phase"] = phase_of(pairs.init_ns.to_numpy(), cfg)
@@ -616,6 +759,13 @@ def process_date(args):
     pairs["hour_class"] = hour_class(pairs.nominal_ns.to_numpy())
     pairs["init_time"] = ns_to_ts(pairs.init_ns)
     pairs["model_conv"] = pairs["model_conv"].fillna(False).astype(bool)
+
+    if mode == "engines":
+        dds, n_new = derived_tables(P, pairs, pc, Zl, out, date, todo_eng)
+        _write_engine_caches(out, date, dds)
+        _write_state(out, date, fp, sorted(set(have_eng) | set(todo_eng)), have_eng)
+        res.update(mode="engines", engines=todo_eng, n_derived_new=n_new, sec=round(time.time() - t0, 1))
+        return res
 
     MA = np.stack([x[1] for x in P])
     MB = np.stack([x[2] for x in P])
@@ -675,38 +825,59 @@ def process_date(args):
         tmp_paths[kind] = tmp
         del Mv, Ov, E
 
-    # derived parameters (model rows; time-matched profiles are skipped), cached per profile content hash
-    dc_path = out / "cache" / "derived" / f"{date}.parquet"
-    old = {}
-    if dc_path.exists():
-        try:
-            od = pd.read_parquet(dc_path)
-            old = {h: r for h, r in zip(od.phash, od[dmod.PARAMS].to_numpy())}
-        except Exception:
-            old = {}
-    drows = []
-    n_new = 0
-    for i, (m, A, B) in enumerate(P):
-        if m["source"] == M.BUFKIT_TM or not pc["derived"].get("enabled", True):
-            continue
-        h = h8(A.tobytes(), json.dumps(pc["derived"], sort_keys=True), dmod.DERIVED_VERSION)
-        if h in old:
-            vals = old[h]
-        else:
-            r = dmod.compute(Zl, A[I_P], A[I_T], A[I_TD], A[I_U], A[I_V], pc["derived"])
-            vals = np.array([r[k] for k in dmod.PARAMS], "f8")
-            n_new += 1
-        drows.append([i, h] + list(vals))
-    dd = pd.DataFrame(drows, columns=["row", "phash"] + dmod.PARAMS)
-    if len(dd):
-        keep = ["wmo", "icao", "nominal_time", "init_time", "lead_h", "source", "point", "is_nearest", "phase",
-                "model_conv", "dz_elev_m", "map_quality", "hour_class"]
-        dd = pd.concat([pairs.loc[dd.row, keep].reset_index(drop=True), dd.drop(columns="row")], axis=1)
+    dds, n_new = derived_tables(P, pairs, pc, Zl, out, date, todo_eng)
     pairs_out = pairs.drop(columns=["si", "nominal_ns", "init_ns"])
-    _write_date(out, date, tmp_paths, nrows, pairs_out, dd, fp)
+    _write_date(out, date, tmp_paths, nrows, pairs_out, dds, fp, todo_eng)
     res.update(n_derived_new=n_new, rows_agl=nrows["agl"], rows_plev=nrows["plev"],
                sec=round(time.time() - t0, 1))
     return res
+
+
+def derived_tables(P, pairs, pc, Zl, out: Path, date: str, engs: list[str]):
+    """Model derived parameters per engine (time-matched profiles skipped), reused per profile content hash."""
+    keep = ["wmo", "icao", "nominal_time", "init_time", "lead_h", "source", "point", "is_nearest", "phase",
+            "model_conv", "dz_elev_m", "map_quality", "hour_class"]
+    dds, n_new = {}, 0
+    for eng in engs:
+        fn, tag = engine_fn(eng), engine_tag(eng)
+        dc_path = out / "cache" / engine_dir(eng) / f"{date}.parquet"
+        old = {}
+        if dc_path.exists():
+            try:
+                od = pd.read_parquet(dc_path)
+                old = {h: r for h, r in zip(od.phash, od[dmod.PARAMS].to_numpy())}
+            except Exception:
+                old = {}
+        ichg = [dmod.PARAMS.index(k) for k in dmod.CHANGED_SINCE_PREV]
+        drows = []
+        for i, (m, _, _, A) in enumerate(P):
+            if m["source"] == M.BUFKIT_TM or not pc["derived"].get("enabled", True):
+                continue
+            # MU start: max(100 m, lowest native model level) (D-022); part of the cache key
+            mu_min = dmod.mu_floor(m.get("z_bot_m"))
+            h = h8(A.tobytes(), json.dumps(pc["derived"], sort_keys=True), dmod.DERIVED_VERSION, f"{mu_min:.1f}")
+            if eng != "metpy":
+                h = h8(h, tag)
+            hp = (h8(A.tobytes(), json.dumps(pc["derived"], sort_keys=True), dmod.PREV_VERSION)
+                  if eng == "metpy" else None)
+            if h in old:
+                vals = old[h]
+            elif hp is not None and hp in old:
+                # same profile cached by the previous MetPy version: recompute only the parameters that changed
+                vals = np.array(old[hp], "f8")
+                r = dmod.compute_changed(Zl, A[I_P], A[I_T], A[I_TD], A[I_U], A[I_V], pc["derived"], mu_min)
+                vals[ichg] = [r[k] for k in dmod.CHANGED_SINCE_PREV]
+                n_new += 1
+            else:
+                r = fn(Zl, A[I_P], A[I_T], A[I_TD], A[I_U], A[I_V], pc["derived"], mu_min)
+                vals = np.array([r[k] for k in dmod.PARAMS], "f8")
+                n_new += 1
+            drows.append([i, h] + list(vals))
+        dd = pd.DataFrame(drows, columns=["row", "phash"] + dmod.PARAMS)
+        if len(dd):
+            dd = pd.concat([pairs.loc[dd.row, keep].reset_index(drop=True), dd.drop(columns="row")], axis=1)
+        dds[eng] = dd
+    return dds, n_new
 
 
 def _atomic_parquet(table_or_df, path: Path):
@@ -719,7 +890,28 @@ def _atomic_parquet(table_or_df, path: Path):
     os.replace(tmp, path)
 
 
-def _write_date(out: Path, date: str, tmp_paths: dict, nrows: dict, pairs, dd, fp):
+def _write_engine_caches(out: Path, date: str, dds: dict):
+    for eng, df in dds.items():
+        p = out / "cache" / engine_dir(eng) / f"{date}.parquet"
+        if df is None or len(df) == 0:
+            p.unlink(missing_ok=True)
+        else:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_parquet(df, p)
+
+
+def _write_state(out: Path, date: str, fp: str, engs: list[str], tags: dict | None = None):
+    """tags: engine -> version tag of the cached values (engines not computed this time keep the tag they had)."""
+    st = out / "_state" / f"{date}.json"
+    st.parent.mkdir(parents=True, exist_ok=True)
+    tags = dict(tags or {})
+    for e in engs:
+        tags.setdefault(e, engine_tag(e))
+    st.write_text(json.dumps({"fp": fp, "utc": pd.Timestamp.utcnow().isoformat(), "code": CODE_VERSION,
+                              "engines": list(engs), "engine_tags": {e: tags[e] for e in engs}}))
+
+
+def _write_date(out: Path, date: str, tmp_paths: dict, nrows: dict, pairs, dds: dict, fp, engs):
     for kind in ("agl", "plev"):
         p = out / f"errors_{kind}" / f"valid_date={date}" / "part-0.parquet"
         tmp = tmp_paths.get(kind)
@@ -729,15 +921,13 @@ def _write_date(out: Path, date: str, tmp_paths: dict, nrows: dict, pairs, dd, f
                 tmp.unlink(missing_ok=True)
         else:
             os.replace(tmp, p)
-    for sub, df in (("pairs", pairs), ("derived", dd)):
-        p = out / "cache" / sub / f"{date}.parquet"
-        if df is None or len(df) == 0:
-            p.unlink(missing_ok=True)      # date with RAOBs but (so far) no model data
-        else:
-            _atomic_parquet(df, p)
-    st = out / "_state" / f"{date}.json"
-    st.parent.mkdir(parents=True, exist_ok=True)
-    st.write_text(json.dumps({"fp": fp, "utc": pd.Timestamp.utcnow().isoformat(), "code": CODE_VERSION}))
+    p = out / "cache" / "pairs" / f"{date}.parquet"
+    if pairs is None or len(pairs) == 0:
+        p.unlink(missing_ok=True)      # date with RAOBs but (so far) no model data
+    else:
+        _atomic_parquet(pairs, p)
+    _write_engine_caches(out, date, dds)     # engines not computed this time keep their cache untouched
+    _write_state(out, date, fp, engs)
 
 
 # ------------------------------------------------------------------------------------- step 3: consolidate
@@ -784,7 +974,13 @@ def consolidate(cfg, out: Path, obs_dir: Path):
     meta = pd.read_parquet(obs_dir / "soundings_meta.parquet")
     meta["wmo"] = meta.wmo.astype(int)
     meta["nominal_ns"] = to_ns(meta.nominal_time)
-    od = pd.DataFrame(ob["derived"], columns=dmod.PARAMS)
+    ENG = engines(cfg)
+    multi = len(ENG) > 1
+    obs_eng = {e: (ob["derived"] if e == "metpy" else load_obs_engine(out, e, ob["hash"])) for e in ENG}
+    od = pd.DataFrame(obs_eng[ENG[0]], columns=dmod.PARAMS)          # primary engine -> plain columns
+    if multi:
+        for e in ENG:
+            od = pd.concat([od, pd.DataFrame(obs_eng[e], columns=[f"{e}_{k}" for k in dmod.PARAMS])], axis=1)
     od.insert(0, "wmo", ob["wmo"].astype(int))
     od.insert(1, "nominal_ns", ob["nominal_ns"])
     od = od.merge(meta[["wmo", "nominal_ns", "icao", "nominal_hour", "sfc_elev_m"] + QC_KEYS],
@@ -811,23 +1007,49 @@ def consolidate(cfg, out: Path, obs_dir: Path):
              "sbi_strength_c", "obs_dpsfc_med_hpa", "obs_psfc_suspect"] + QC_KEYS
     _atomic_parquet(reg[rcols], out / "regimes.parquet")
 
-    dparts = [pd.read_parquet(f) for f in sorted((out / "cache" / "derived").glob("*.parquet"))]
-    dparts = [d for d in dparts if len(d)]
-    obs_rows = reg[["wmo", "icao", "nominal_time", "hour_class"] + dmod.PARAMS + ["regime", "obs_psfc_suspect"]
-                   + QC_KEYS].copy()
+    ecols = [f"{e}_{k}" for e in ENG for k in dmod.PARAMS] if multi else []
+    allp = dmod.PARAMS + ecols
+    reg_e = reg            # classify_regimes keeps od's columns, so the <engine>_<param> columns are already here
+    missing = [c for c in ecols if c not in reg_e.columns]
+    if missing:
+        raise RuntimeError(f"engine columns lost before consolidation: {missing[:3]}")
+    mkey = ["wmo", "nominal_time", "init_time", "lead_h", "source", "point"]
+
+    def model_rows(e):
+        parts = [pd.read_parquet(f) for f in sorted((out / "cache" / engine_dir(e)).glob("*.parquet"))]
+        parts = [d for d in parts if len(d)]
+        if not parts:
+            return None
+        x = pd.concat(parts, ignore_index=True).drop(columns=["phash"])
+        for c in ("source", "point", "map_quality", "phase", "hour_class"):
+            x[c] = x[c].astype(str)
+        x["source"] = M.canon_source(x["source"])           # legacy IDs in caches written before D-016
+        x["nominal_time"] = pd.to_datetime(x.nominal_time, utc=True)
+        x["init_time"] = pd.to_datetime(x.init_time, utc=True)
+        return x
+
+    md = model_rows(ENG[0])
+    if md is not None and multi:
+        for e in ENG:
+            x = md if e == ENG[0] else model_rows(e)
+            if x is None:
+                md = md.assign(**{f"{e}_{k}": np.nan for k in dmod.PARAMS})
+                continue
+            x = x[mkey + dmod.PARAMS].rename(columns={k: f"{e}_{k}" for k in dmod.PARAMS})
+            md = md.merge(x, on=mkey, how="left")
+    dparts = [md] if md is not None else []
+    obs_rows = reg_e[["wmo", "icao", "nominal_time", "hour_class"] + allp + ["regime", "obs_psfc_suspect"]
+                     + QC_KEYS].copy()
     obs_rows["source"] = "raob"
     obs_rows["point"] = "obs"
     if dparts:
-        md = pd.concat(dparts, ignore_index=True).drop(columns=["phash"])
-        for c in ("source", "point", "map_quality", "phase", "hour_class"):
-            md[c] = md[c].astype(str)
-        md["nominal_time"] = pd.to_datetime(md.nominal_time, utc=True)
         key = ["wmo", "nominal_time"]
-        oo = obs_rows[key + dmod.PARAMS + ["regime", "obs_psfc_suspect"] + QC_KEYS].rename(columns={k: f"{k}_obs" for k in dmod.PARAMS})
+        oo = obs_rows[key + allp + ["regime", "obs_psfc_suspect"] + QC_KEYS].rename(
+            columns={k: f"{k}_obs" for k in allp})
         md = md.merge(oo, on=key, how="left")
-        for k in dmod.PARAMS:
+        for k in allp:
             md[f"d_{k}"] = md[k] - md[f"{k}_obs"]      # model minus obs (D-412)
-        md = md.drop(columns=[f"{k}_obs" for k in dmod.PARAMS])
+        md = md.drop(columns=[f"{k}_obs" for k in allp])
         derived = pd.concat([obs_rows, md], ignore_index=True)
     else:
         derived = obs_rows
@@ -870,7 +1092,12 @@ def main():
     workers = a.workers or pc.get("workers", 4)
     t0 = time.time()
 
+    ENG = engines(cfg)
+    print(f"[engines] derived parameters from {ENG} (primary {ENG[0]})", flush=True)
     build_obs_cache(cfg, obs_dir, out, workers)
+    for eng in ENG:
+        if eng != "metpy":
+            build_obs_engine_cache(cfg, out, eng)
     ob = load_obs_cache(out)
     if ob is None:
         print("no obs soundings cached; nothing to pair")
@@ -908,20 +1135,31 @@ def main():
                 *sorted(file_sig(p) for p in g.path), *sorted(file_sig(p) for p in g.sfc if p is not None),
                 *sorted(file_sig(p) for p in b.path), *sorted(file_sig(p) for p in b.sfc if p is not None))
         st = out / "_state" / f"{d}.json"
-        if not a.force and st.exists() and json.loads(st.read_text()).get("fp") == fp:
-            continue
+        state = json.loads(st.read_text()) if st.exists() else {}
+        # engine -> version tag of the cached derived values (states before D-018 hold MetPy only, before D-022
+        # no tags); an engine is recomputed when its tag is missing or out of date
+        tags = state.get("engine_tags") or legacy_engine_tags(state.get("engines", ["metpy"]))
+        if not a.force and state.get("fp") == fp:
+            todo = [e for e in ENG if tags.get(e) != engine_tag(e)]
+            if not todo:
+                continue
+            mode, have = "engines", {e: t for e, t in tags.items() if e not in todo}
+        else:
+            mode, todo, have = "full", ENG, {}
         bundle = dict(wmo=ob["wmo"][sel], nominal_ns=ob["nominal_ns"][sel], agl=ob["agl"][sel], plev=ob["plev"][sel],
                       icao=sub["icao"].fillna("").astype(str).to_numpy(),
                       sfc_elev_m=sub["sfc_elev_m"].astype(float).to_numpy(),
                       qc={k: sub[k].to_numpy() for k in QC_KEYS})
-        jobs.append((d, bundle, g, b, cfg, out, fp, bkmap, gdist))
+        jobs.append((d, bundle, g, b, cfg, out, fp, bkmap, gdist, mode, todo, have))
     if a.limit:
         jobs = jobs[: a.limit]
-    print(f"[dates] {len(set(dates))} dates with RAOBs, {len(jobs)} to (re)process; GRIB files {len(grib)}, "
-          f"BUFKIT cycles {len(bk)}", flush=True)
+    n_eng = sum(j[9] == "engines" for j in jobs)
+    print(f"[dates] {len(set(dates))} dates with RAOBs, {len(jobs)} to (re)process ({len(jobs) - n_eng} full, "
+          f"{n_eng} engines only); GRIB files {len(grib)}, BUFKIT cycles {len(bk)}", flush=True)
     if a.dry_run:
         for j in jobs:
-            print("  ", j[0], len(j[1]["wmo"]), "raobs", len(j[2]), "grib files", len(j[3]), "bufkit cycles")
+            print("  ", j[0], j[9], j[10], len(j[1]["wmo"]), "raobs", len(j[2]), "grib files", len(j[3]),
+                  "bufkit cycles")
         return
     n_fail = 0
     if jobs:

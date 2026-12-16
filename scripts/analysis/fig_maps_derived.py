@@ -7,7 +7,7 @@ pressure; poor-mapping BUFKIT sites dropped) and the same symbols as the base-va
         rows = parameters of one group, cols = leads 12/24/48/72 h; one colour scale per row (shared across
         leads). Colour = mean bias (model − obs), symbol area ~ n, black ring = Wilcoxon p < 0.05,
         grey "x" = n < MIN_N_MAP (bias not shown).
-        Groups: instability (SB/ML/MUCAPE), inhibition (SB/ML/MUCIN), kinematics (0-1/0-6 km shear,
+        Groups: instability (ML/MUCAPE), inhibition (ML/MUCIN), kinematics (0-1/0-6 km shear,
         0-1/0-3 km SRH), thermo (lapse rates, PW, LCL, freezing level).
         Subsets: all soundings; and, for instability and inhibition, convective environments
         (observed OR forecast MUCAPE >= threshold, the least one-sided selection; see fig_derived.py).
@@ -29,8 +29,8 @@ from an_common import (FEATURED_LEADS, POINT_LABEL, SOURCE_LABEL, TEXT2, cape_th
 plt = FM.plt
 SOURCES = [("grib", "interp"), ("bufkit", "nearest")]
 GROUPS = {   # key: (title, params)
-    "instability": ("CAPE", ["sbcape", "mlcape", "mucape"]),
-    "inhibition": ("CIN", ["sbcin", "mlcin", "mucin"]),
+    "instability": ("CAPE", ["mlcape", "mucape"]),      # no SB parcel (D-022)
+    "inhibition": ("CIN", ["mlcin", "mucin"]),
     "kinematics": ("Shear and storm-relative helicity", ["shear_0_1km_ms", "shear_0_6km_ms",
                                                           "srh_0_1km_m2s2", "srh_0_3km_m2s2"]),
     "thermo": ("Lapse rates, moisture and heights", ["lr_0_3km_ckm", "lr_700_500_ckm", "pw_mm",

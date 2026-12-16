@@ -27,8 +27,10 @@ Quantify RRFS forecast bias (and MAE/RMSE) in:
 - environmental regime, classified from the observed sounding: preconvective, dry post-frontal,
   stable/inversion, and other
 - lead time: 1, 3, 6, 12, 24, 36, 48 and 72 h. 72 h is emphasised as operationally important.
-- derived sounding parameters: SB/ML/MU CAPE and CIN, LCL, lapse rates, precipitable water,
+- derived sounding parameters: ML/MU CAPE and CIN, LCL, lapse rates, precipitable water,
   bulk shear, SRH and freezing level
+- the screen level (model 2 m T/Td and 10 m wind), verified separately from the soundings against the RAOB
+  surface ob, so near-surface model problems and errors aloft can be told apart (D-022)
 
 ## Methodology
 

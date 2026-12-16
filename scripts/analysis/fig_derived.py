@@ -35,15 +35,16 @@ from scripts.common.model import canon_source
 
 plt = setup_mpl()
 PARAMS = {  # name: (label, unit)
-    "sbcape": ("SBCAPE", "J/kg"), "mlcape": ("MLCAPE", "J/kg"), "mucape": ("MUCAPE", "J/kg"),
-    "sbcin": ("SBCIN", "J/kg"), "mlcin": ("MLCIN", "J/kg"), "mucin": ("MUCIN", "J/kg"),
+    # SBCAPE/SBCIN left out (D-022): their parcel is the screen level, which the surface analysis covers
+    "mlcape": ("MLCAPE", "J/kg"), "mucape": ("MUCAPE (parcels from 100 m)", "J/kg"),
+    "mlcin": ("MLCIN", "J/kg"), "mucin": ("MUCIN", "J/kg"),
     "sb_lcl_agl_m": ("SB LCL", "m AGL"), "lr_0_3km_ckm": ("0-3 km lapse rate", "°C/km"),
     "lr_700_500_ckm": ("700-500 hPa lapse rate", "°C/km"), "pw_mm": ("PW (sfc-300 hPa)", "mm"),
     "shear_0_1km_ms": ("0-1 km shear", "m/s"), "shear_0_6km_ms": ("0-6 km shear", "m/s"),
     "srh_0_1km_m2s2": ("0-1 km SRH", "m²/s²"), "srh_0_3km_m2s2": ("0-3 km SRH", "m²/s²"),
     "fzl_agl_m": ("Freezing level", "m AGL"),
 }
-SCATTER = ["sbcape", "mlcape", "mucape", "mlcin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm", "shear_0_6km_ms",
+SCATTER = ["srh_0_3km_m2s2", "mlcape", "mucape", "mlcin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm", "shear_0_6km_ms",
            "srh_0_1km_m2s2"]
 SELECTION_NOTE = {
     "obs": "Selected on the RAOB: this alone pushes the CAPE bias negative (regression to the mean).",
@@ -157,7 +158,7 @@ def scatter_fig(d, st, src, pt, L, meta, od, thr):
 
 
 def bias_lead_fig(st, meta, od, key, label, who):
-    keys = ["sbcape", "mlcape", "mucape", "mlcin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm", "shear_0_6km_ms",
+    keys = ["srh_0_3km_m2s2", "mlcape", "mucape", "mlcin", "pw_mm", "sb_lcl_agl_m", "lr_700_500_ckm", "shear_0_6km_ms",
             "srh_0_1km_m2s2"]
     s = st[(st.source == "grib") & (st.point == "interp")]
     if s.empty:
@@ -171,7 +172,6 @@ def bias_lead_fig(st, meta, od, key, label, who):
             ax.errorbar(r.lead_h + (i - 0.5) * 0.8, r.bias, yerr=[r.bias - r.ci_lo, r.ci_hi - r.bias], marker="o",
                         ms=4, capsize=2, lw=1.6, color=CAT[i], label=sub)
         ax.axhline(0, color="#888888", lw=0.8)
-        ax.axvspan(66, 76, color="#f2a600", alpha=0.12, lw=0)
         ax.set_title(f"{PARAMS[p][0]} bias ({PARAMS[p][1]})", fontsize=9)
         ax.set_xticks(GRIB_LEADS); ax.tick_params(axis="x", labelsize=7)
     for ax in axs[-1]:
@@ -185,7 +185,7 @@ def bias_lead_fig(st, meta, od, key, label, who):
     fig.legend(h, [names[x] for x in l], loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.03))
     fig.subplots_adjust(top=0.95)
     titles(fig, f"Derived-parameter bias (model − obs) vs lead, GRIB interp: all soundings vs {label}",
-           f"{SELECTION_NOTE[who]} Bars = 95% day-block CI; 72 h shaded.")
+           f"{SELECTION_NOTE[who]} Bars = 95% day-block CI.")
     stamp(fig, meta, y=-0.05)
     out = od / f"bias_vs_lead_{key}.png"; fig.savefig(out); plt.close(fig)
     return out

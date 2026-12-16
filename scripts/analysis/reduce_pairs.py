@@ -36,7 +36,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from an_common import (PHASE_NAMES, AGL_LEVELS, ANALYSIS_VERSION, BUFKIT_LEADS_MAX, FEATURED_LEADS, GRIB_LEADS,
-                       GRIB_POINTS, LAYER_MIN_FRAC, LAYERS, NHIST, NVL, PLEV_LUT, VAR_RES, VARS_AGL,
+                       GRIB_POINTS, LAYER_MIN_FRAC, LAYERS, SOUNDING_MIN_AGL_M, NHIST, NVL, PLEV_LUT, VAR_RES, VARS_AGL,
                        VARS_PLEV, VL, VL_OFF_AGL, VL_OFF_PLEV, hist_bin, load_config, parse_args_common,
                        paths, project_path, save_json)
 from scripts.common.model import canon_source  # noqa: E402  (an_common puts the project root on sys.path)
@@ -65,7 +65,7 @@ def vl_index(vtype, var_code, level):
     """VL cell index of each row (-1 when off-grid)."""
     out = np.full(len(level), -1, np.int64)
     if vtype == "agl":
-        ok = (level >= 0) & (level <= AGL_LEVELS[-1]) & (level % 100 == 0) & (var_code < len(VARS_AGL))
+        ok = (level >= SOUNDING_MIN_AGL_M) & (level <= AGL_LEVELS[-1]) & (level % 100 == 0) & (var_code < len(VARS_AGL))
         off = np.array([VL_OFF_AGL[v] for v in VARS_AGL] + [-1], np.int64)
         vc = np.where(var_code < len(VARS_AGL), var_code, len(VARS_AGL))
         out[ok] = off[vc[ok]] + level[ok] // 100
