@@ -70,6 +70,7 @@ if [[ $SKIP_BUFKIT == 0 ]]; then
 fi
 
 if [[ $SKIP_GRIB == 0 ]]; then
+  run $PY scripts/grib/update_special_times.py   # add new 06/18Z launch times (D-010, D-510)
   run $PY scripts/grib/extract_profiles.py --run   # new (cycle, lead) pairs only; manifest-driven
 fi
 

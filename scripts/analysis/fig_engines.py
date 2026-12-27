@@ -285,7 +285,10 @@ def bias_fig(bt, sub, sub_label, meta, od):
         ax.axhline(0, color="#888888", lw=0.8)
         ax.set_title(f"{FD.PARAMS[p][0]} bias ({unit(p)})", fontsize=9)
         ax.set_xticks(GRIB_LEADS); ax.tick_params(labelsize=7)
-    for ax in axs[-1]:
+    for ax in axs.flat[len(SHOW):]:
+        ax.set_visible(False)
+    for ax in axs.flat[max(0, len(SHOW) - nc):len(SHOW)]:      # lowest used panel of each column (sharex hides its labels)
+        ax.tick_params(labelbottom=True)
         ax.set_xlabel("Lead (h)")
     H = fig.get_figheight()
     fig.subplots_adjust(top=1 - 1.1 / H, bottom=0.55 / H, left=0.06, right=0.99, hspace=0.35, wspace=0.3)

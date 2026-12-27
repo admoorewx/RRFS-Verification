@@ -15,7 +15,7 @@ Steps (each a separate process, so memory is released between them):
   6. fig_five.py       five-estimates question, BUFKIT vs GRIB
   7. fig_derived.py    derived parameters (Laflin-style)
      fig_engines.py    MetPy vs SHARPlib derived parameters (D-018; needs derived_engines.use: both)
-  8. fig_regime_bins.py  bias binned by environment (sfc T, 0.1-1 km w, 5-10 km wind, MLCAPE; D-015)
+  8. fig_regime_bins.py  bias binned by environment (sfc T, 0.1-1 km w, 5-10 km wind, MLCAPE, 0.1-2 km RH; D-015, D-024)
      fig_worst_soundings.py  the 20 largest-error soundings per base variable: skew-T, hodograph (D-020)
   9. build_report.py   the report (profile paths.report_file)
 Directory overrides (--pairs-dir, --out-dir, --work-dir, --report-dir, --obs-dir) are passed to every step.

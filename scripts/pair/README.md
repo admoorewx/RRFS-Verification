@@ -85,7 +85,8 @@ t = d.to_table(filter=(ds.field("lead_h") == 12) & (ds.field("variable") == "tem
 - **AGL grid**: every profile is relative to its own surface (obs: launch surface; model: its own terrain).
   T, Td, mixing ratio and u/v are interpolated linearly in height; p is interpolated in ln p.
   - No extrapolation: model levels below the surface and obs levels above the top are NaN.
-  - Obs gaps wider than 500 m (thermodynamics) or 1000 m (wind) are not bridged.
+  - Obs gaps wider than 500 m (thermodynamics) or 1000 m (wind) are not bridged. For coarse soundings
+    (`low_res`: mandatory/significant levels only) the limit is 1500 m for both, as in the obs QC (D-512).
   - Terrain mismatch is kept as `dz_elev_m` = model terrain − RAOB launch elevation (D-401).
 - **Surface level (D-402, D-022)**: for the derived parameters, GRIB and BUFKIT profiles get the 2 m T/q (Td from
   q, Bolton) at z = 2 m and the 10 m wind at z = 10 m prepended, and AGL level 0 is the screen level (for the obs, the

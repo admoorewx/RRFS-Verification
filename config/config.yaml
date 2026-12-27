@@ -83,7 +83,7 @@ derived_engines:                  # D-018: package(s) computing derived sounding
   # derived.parquet and drives the regime classes; with more than one, each engine also gets <engine>_<param>
   # columns (compared in fig_engines.py). Not part of the pairing fingerprint: adding an engine only computes it.
   # Both engines use pairs.derived (ML depth, MU search depth, PW top, Td fill) on the same profiles.
-  use: both
+  use: [sharplib, metpy]           # D-023: SHARPlib primary (MetPy MUCAPE=0 failures); MetPy kept for comparison
 
 vertical:
   agl_heights_m: {start: 0, stop: 16000, step: 100}
@@ -106,7 +106,7 @@ grib:                             # GRIB 4-point extraction (scripts/grib/, deci
 
 pairs:                            # pairing + errors stage (scripts/pair/, decisions D-4xx)
   workers: 4                      # processes for the per-valid-date units (derived params are CPU heavy)
-  obs_max_interp_gap_m: {thermo: 500, wind: 1000}   # never interpolate obs across a native gap wider than this (D-403)
+  obs_max_interp_gap_m: {thermo: 500, wind: 1000, low_res: 1500}   # never interpolate obs across a native gap wider than this (D-403); low_res: limit for mandatory/significant-level soundings, as in obs QC (D-108, D-512)
   time_matched_bufkit: true       # also write source=bufkit_aws_tm (BUFKIT blended in time to the balloon's level time, D-405)
   drop_nan_error_rows: true       # long tables keep only rows with a finite error (D-407)
   derived:

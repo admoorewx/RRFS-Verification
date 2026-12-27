@@ -33,7 +33,7 @@ No state needs to be kept, and adding data or changing a threshold is just a re-
 | 6 | `fig_five.py` | `figures/five/` (MAE by point, paired nearest-vs-X differences by convective flag, spread vs error, best corner, BUFKIT vs GRIB); `tables/five_*.csv`, `bufkit_vs_grib_summary.csv` |
 | 7 | `fig_derived.py` | `figures/derived/` (Laflin-style scatter, bias vs lead), `tables/derived_stats.csv` |
 | 7b | `fig_engines.py` | MetPy vs SHARPlib (D-018): `figures/derived/engine_scatter.png`, `engine_blandaltman.png`, `engine_bias_<all\|conv>.png`; `tables/engine_comparison.csv`, `engine_bias.csv`. Skipped unless pairing ran with `derived_engines.use: both` |
-| 8 | `fig_regime_bins.py` | `figures/regime/regime_<analysis>_<source>-<point>.png` (bias binned on the observed and on the forecast value of surface T, 0.1-1 km w, 5-10 km wind, MLCAPE; D-015), `tables/regime_bin_stats.csv`, `work/regime_soundings.parquet` |
+| 8 | `fig_regime_bins.py` | `figures/regime/regime_<analysis>_<source>-<point>.png` (bias binned on the observed and on the forecast value of surface T, 0.1-1 km w, 5-10 km wind, MLCAPE, 0.1-2 km mean RH; D-015, D-024), `tables/regime_bin_stats.csv`, `work/regime_soundings.parquet` |
 | 8b | `fig_worst_soundings.py` | `figures/worst/<var>/rankNN_<ICAO>_<time>.png` (skew-T, hodograph and error profile with every GRIB lead; D-020), `tables/worst_soundings.csv`, `work/worst_rank.parquet` (re-ranked when the pairs change; `--rerank`, `--top`) |
 | 9 | `build_report.py` | `reports/RRFS_verification_report.md`, rendered from `templates/report.md.j2` |
 

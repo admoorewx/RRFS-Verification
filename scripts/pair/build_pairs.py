@@ -184,8 +184,10 @@ def phase_of(init_ns: np.ndarray, cfg) -> np.ndarray:
 
 
 # ------------------------------------------------------------------------------------- vertical gridding
-def grid_obs(df: pd.DataFrame, nominal_ns: int, Z, PLEV, gaps) -> tuple[np.ndarray, np.ndarray]:
-    """One RAOB (native levels, ascent order) -> (AGL[7,nz], PLEV[7,np]). AGL is above the launch surface."""
+def grid_obs(df: pd.DataFrame, nominal_ns: int, Z, PLEV, gaps, low_res: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """One RAOB (native levels, ascent order) -> (AGL[7,nz], PLEV[7,np]). AGL is above the launch surface.
+    low_res: mandatory/significant-level message; its levels are chosen so that linear interpolation between them is
+    valid, so it gets the wider gap limit that the obs QC also uses (D-108, D-512)."""
     z = df["hght_agl_m"].to_numpy("f8")
     p = df["pres_hpa"].to_numpy("f8")
     keep = monotonic_mask(z) & np.isfinite(p) & (p > 0)
@@ -199,6 +201,8 @@ def grid_obs(df: pd.DataFrame, nominal_ns: int, Z, PLEV, gaps) -> tuple[np.ndarr
     u, v = df["u_ms"].to_numpy("f8"), df["v_ms"].to_numpy("f8")
     ts = (to_ns(df["obs_time"]) - nominal_ns) / 1e9
     gt, gw = gaps["thermo"], gaps["wind"]
+    if low_res:
+        gt, gw = max(gt, gaps.get("low_res", gt)), max(gw, gaps.get("low_res", gw))
     A = np.full((NV, len(Z)), np.nan)
     A[I_P] = np.exp(interp_nogap(z, np.log(p), Z))
     A[I_T] = interp_nogap(z, t, Z, gt)
@@ -304,7 +308,7 @@ def errors_of(M: np.ndarray, O: np.ndarray, plev: bool, min_spd_ms: float) -> np
 
 # ------------------------------------------------------------------------------------- step 1: obs cache
 def obs_part_job(args):
-    part, cache_path, meta_rows, Zl, Pl, gaps, dcfg, fp, do_metpy = args
+    part, cache_path, low_res, Zl, Pl, gaps, dcfg, fp, do_metpy = args
     old = {}
     if cache_path.exists():
         try:
@@ -320,7 +324,7 @@ def obs_part_job(args):
     n_new = 0
     for nom, g in lv.groupby("nominal_time", sort=True):
         nom_ns = int(to_ns([nom])[0])
-        A, B = grid_obs(g, nom_ns, Zl, Pl, gaps)
+        A, B = grid_obs(g, nom_ns, Zl, Pl, gaps, (int(g["wmo"].iloc[0]), nom_ns) in low_res)
         h = h8(A.tobytes(), B.tobytes(), json.dumps(dcfg, sort_keys=True), PAIRING_DERIVED_TAG)   # content hash
         if h in old and np.isfinite(old[h]).any():          # all-NaN = not computed (MetPy off) -> recompute
             d = old[h]
@@ -349,10 +353,16 @@ def build_obs_cache(cfg, obs_dir: Path, out: Path, workers: int):
     cdir.mkdir(parents=True, exist_ok=True)
     ch = cfg_hash(cfg)
     do_metpy = "metpy" in engines(cfg)
+    meta = pd.read_parquet(obs_dir / "soundings_meta.parquet", columns=["wmo", "nominal_time", "low_res"])
+    meta = meta[meta.low_res.fillna(False).astype(bool)]
+    lr_by_wmo = defaultdict(set)
+    for w, n in zip(meta.wmo.astype(int), to_ns(meta.nominal_time)):
+        lr_by_wmo[int(w)].add((int(w), int(n)))
     jobs = []
     for part in sorted((obs_dir / "soundings.parquet").glob("*.parquet")):
         cp = cdir / (part.stem + ".npz")
-        fp = h8(file_sig(part), ch)
+        low_res = lr_by_wmo.get(int(part.stem.split("_")[1]), set())
+        fp = h8(file_sig(part), ch, *(str(n) for _, n in sorted(low_res)))
         if cp.exists():
             try:
                 o = np.load(cp)
@@ -362,7 +372,7 @@ def build_obs_cache(cfg, obs_dir: Path, out: Path, workers: int):
                     continue
             except Exception:
                 pass
-        jobs.append((part, cp, None, Zl, Pl, gaps, dcfg, fp, do_metpy))
+        jobs.append((part, cp, low_res, Zl, Pl, gaps, dcfg, fp, do_metpy))
     print(f"[obs cache] {len(jobs)} obs parts to (re)grid", flush=True)
     if jobs:
         with ProcessPoolExecutor(max(1, workers)) as ex:
@@ -372,7 +382,8 @@ def build_obs_cache(cfg, obs_dir: Path, out: Path, workers: int):
 
 def build_obs_engine_cache(cfg, out: Path, eng: str):
     """Non-MetPy engine values for every cached obs sounding (cache/obs_<eng>/<part>.npz), from the gridded
-    profiles in the MetPy obs cache. Rebuilt per part when the part or the engine changes; reused per sounding hash."""
+    profiles in the MetPy obs cache. Rebuilt per part when the part or the engine changes; values are reused per
+    sounding hash only from a file written by the same engine version (the hash does not include the version)."""
     Zl, _ = grids(cfg)
     dcfg = cfg["pairs"]["derived"]
     fn, tag = engine_fn(eng), engine_tag(eng)
@@ -389,9 +400,11 @@ def build_obs_engine_cache(cfg, out: Path, eng: str):
         if cp.exists():
             try:
                 e = np.load(cp)
-                if str(e["fp"]) == fp and len(e["hash"]) == len(o["hash"]):
-                    continue
-                old = dict(zip(e["hash"], e["derived"]))
+                # files without a tag may hold values of an older engine version, whatever their fp says
+                if "engine_tag" in e.files and str(e["engine_tag"]) == tag:
+                    if str(e["fp"]) == fp and len(e["hash"]) == len(o["hash"]):
+                        continue
+                    old = dict(zip(e["hash"], e["derived"]))
             except Exception:
                 old = {}
         D = []
@@ -403,7 +416,8 @@ def build_obs_engine_cache(cfg, out: Path, eng: str):
                 D.append(np.array([r[k] for k in dmod.PARAMS], "f8"))
                 n_new += 1
         tmp = cp.with_suffix(".tmp.npz")
-        np.savez(tmp, hash=o["hash"], derived=np.array(D, "f8").reshape(-1, len(dmod.PARAMS)), fp=np.array(fp))
+        np.savez(tmp, hash=o["hash"], derived=np.array(D, "f8").reshape(-1, len(dmod.PARAMS)), fp=np.array(fp),
+                 engine_tag=np.array(tag))
         os.replace(tmp, cp)
         n_parts += 1
     print(f"[obs cache {eng}] {n_parts} parts updated, {n_new} soundings computed", flush=True)

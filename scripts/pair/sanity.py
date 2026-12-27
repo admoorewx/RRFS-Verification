@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """Sanity checks for the pairing stage: sign convention, error distributions, outliers, spot-check plots.
 
+Checks a sample of the pairs (--max-dates valid dates, leads --lead and 48 h), outliers included.
 Outputs (<outputs_dir>/pair/, RRFS: outputs/pair/): sanity_report.txt, error_hist_0-3km.png, mean_error_profiles.png, outliers.csv,
 spot_<ICAO>_<YYYYmmddHH>_f<lead>.png
 Run: ~/miniconda3/envs/rrfs_verif/bin/python scripts/pair/sanity.py [--pairs-dir DIR] [--lead 12] [--n-spot 4]
@@ -44,6 +45,8 @@ def main():
     ap.add_argument("--out", default=None, help="default: <outputs_dir>/pair")
     ap.add_argument("--lead", type=int, default=12)
     ap.add_argument("--n-spot", type=int, default=4)
+    ap.add_argument("--max-dates", type=int, default=5,
+                    help="valid dates sampled, evenly spaced (the full set does not fit in memory)")
     a = ap.parse_args()
     cfg = load_config()
     pdir = project_path(a.pairs_dir or cfg["pairs"]["out_dir"])
@@ -55,7 +58,14 @@ def main():
     agl = ds.dataset(pdir / "errors_agl", partitioning="hive")
     cols = ["wmo", "icao", "nominal_time", "init_time", "lead_h", "source", "point", "estimate_type", "level",
             "variable", "model", "obs", "error", "qc_pass"]
-    e = agl.to_table(columns=cols, filter=ds.field("estimate_type") == "model").to_pandas()
+    dates = sorted(p.name.split("=", 1)[1] for p in (pdir / "errors_agl").glob("valid_date=*"))
+    pick_i = np.unique(np.linspace(0, len(dates) - 1, min(a.max_dates, len(dates))).round().astype(int))
+    dates = [dates[i] for i in pick_i]
+    leads = sorted({a.lead, 48})
+    sample = ((ds.field("estimate_type") == "model") & ds.field("valid_date").isin(dates)
+              & ds.field("lead_h").isin(leads))
+    rep.append(f"SAMPLE, not the full set: valid dates {', '.join(dates)}; leads {leads} h.")
+    e = agl.to_table(columns=cols, filter=sample).to_pandas()
     for c in ("source", "point", "variable", "estimate_type"):
         e[c] = e[c].astype(str)
     e["source"] = canon_source(e["source"])          # legacy IDs from dates paired before D-016
@@ -124,7 +134,7 @@ def main():
 
     # 4. outliers
     pl = ds.dataset(pdir / "errors_plev", partitioning="hive").to_table(
-        columns=cols, filter=ds.field("estimate_type") == "model").to_pandas()
+        columns=cols, filter=sample).to_pandas()
     pl["variable"] = pl.variable.astype(str)
     allx = pd.concat([e.assign(kind="agl"), pl.assign(kind="plev")], ignore_index=True)
     thr = allx.variable.map(OUTLIER_ABS)
