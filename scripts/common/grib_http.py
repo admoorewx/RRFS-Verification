@@ -1,4 +1,4 @@
-"""Helpers for reading RRFS GRIB2 files on AWS (noaa-rrfs-ops-pds) by HTTP byte range.
+"""Helpers for reading GRIB2 files from an HTTP archive (e.g. AWS Open Data) by byte range.
 
 Nothing here writes full GRIB files to disk: messages are fetched into memory and
 decoded with ecCodes from the bytes.
@@ -18,8 +18,6 @@ from datetime import datetime, timedelta
 
 import numpy as np
 import requests
-
-BASE_URL = "https://noaa-rrfs-ops-pds.s3.amazonaws.com"
 
 _session_local = None
 
@@ -77,7 +75,7 @@ def http_size(url: str) -> int | None:
     return int(r.headers["Content-Length"])
 
 
-def list_keys(prefix: str, base_url: str = BASE_URL) -> dict[str, int]:
+def list_keys(prefix: str, base_url: str) -> dict[str, int]:
     """List S3 keys under prefix -> {key: size}. Anonymous ListObjectsV2."""
     out: dict[str, int] = {}
     token = None
@@ -104,12 +102,7 @@ def list_keys(prefix: str, base_url: str = BASE_URL) -> dict[str, int]:
     return out
 
 
-# --------------------------------------------------------------------------- keys
-def rrfs_key(init: datetime, lead_h: int, product: str, domain: str = "conus",
-             res: str = "3km") -> str:
-    """product: 'prslev' or '2dfld'."""
-    return (f"rrfs.{init:%Y%m%d}/{init:%H}/rrfs.t{init:%H}z.{product}.{res}."
-            f"f{lead_h:03d}.{domain}.grib2")
+# Archive keys (file names) are model-specific: see common/model.py grib_key()/grib_url().
 
 
 # --------------------------------------------------------------------------- index
@@ -140,7 +133,7 @@ def parse_idx(text: str, file_size: int) -> list[Msg]:
 
 
 # Minimal GRIB2 section-4 decoder used to build an index when the .idx sidecar is
-# missing (seen sporadically in Aug 2026, e.g. rrfs.20260813/00 2dfld f012).
+# missing (seen sporadically for RRFS in Aug 2026, e.g. rrfs.20260813/00 2dfld f012).
 _PARAM = {  # (discipline, category, number) -> wgrib2 name
     (0, 0, 0): "TMP", (0, 0, 6): "DPT", (0, 1, 0): "SPFH", (0, 1, 1): "RH",
     (0, 1, 3): "PWAT", (0, 1, 7): "PRATE", (0, 1, 8): "APCP", (0, 2, 2): "UGRD",

@@ -1,14 +1,15 @@
-"""Decode archived RRFS BUFR soundings (data/raw/bufkit/aws/YYYYMMDDHH/bufrsnd_sel.tar.gz) into Parquet.
+"""Decode the archived BUFR soundings of the model under test (<bufkit_raw_dir>/aws/YYYYMMDDHH/bufrsnd_sel.tar.gz)
+into Parquet. Folders come from the model profile (paths; for RRFS data/raw/bufkit and data/processed/bufkit).
 
 Stage 1 (per cycle, cached, resumable):
-    data/processed/bufkit/cycles/bufkit_aws/YYYYMMDDHH.profiles.parquet   one row per (station, lead, level)
-    data/processed/bufkit/cycles/bufkit_aws/YYYYMMDDHH.surface.parquet    one row per (station, lead)
+    <bufkit_cycles_dir>/YYYYMMDDHH.profiles.parquet   one row per (station, lead, level)
+    <bufkit_cycles_dir>/YYYYMMDDHH.surface.parquet    one row per (station, lead)
 Stage 2 (consolidate, by VALID date; rebuilt only when a contributing cycle changed):
-    data/processed/bufkit/profiles/valid_date=YYYY-MM-DD/bufkit_aws.parquet
-    data/processed/bufkit/surface/valid_date=YYYY-MM-DD/bufkit_aws.parquet
+    <bufkit_dir>/profiles/valid_date=YYYY-MM-DD/<bufkit_file_stem>.parquet
+    <bufkit_dir>/surface/valid_date=YYYY-MM-DD/<bufkit_file_stem>.parquet
 
-All 85 hourly leads (0-84 h) and all 65 native model levels are kept (D-205).  Only primary BUFR points
-(nearest to each RAOB, config/bufkit_station_map.csv) are decoded unless --include-spares.
+Every lead and native model level is kept (RRFS: 85 hourly leads 0-84 h, 65 levels; D-205). Only primary BUFR
+points (nearest to each RAOB, the model's station map) are decoded unless --include-spares.
 
 Usage:
   python scripts/bufkit/decode_aws.py [--workers 6] [--include-spares] [--cycles 2026120100 ...]
@@ -34,14 +35,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bufr_station import STATION_MAP, member_id  # noqa: E402
 from common import ncepbufr_dx as nb  # noqa: E402
-from common.config import project_path  # noqa: E402
+from common import model as M  # noqa: E402
+from common.config import mpath  # noqa: E402
 from profiles import (PROFILE_COLS, T0, column_path, dewpoint_c, hypsometric_heights,  # noqa: E402
                       precipitable_water_mm)
 
-AWS_DIR = project_path("data/raw/bufkit/aws")
-OUT = project_path("data/processed/bufkit")
-CYC_DIR = OUT / "cycles" / "bufkit_aws"
-SOURCE = "bufkit_aws"
+AWS_DIR = mpath("bufkit_raw_dir") / "aws"
+OUT = mpath("bufkit_dir")
+CYC_DIR = mpath("bufkit_cycles_dir")
+SOURCE = M.BUFKIT
+STEM = mpath("bufkit_file_stem", path=False)    # per-valid-date file name (RRFS: bufkit_aws, the legacy name)
 PROF_FIELDS = ["PRES", "TMDB", "UWND", "VWND", "SPFH", "OMEG", "CWTR", "DTCP", "DTGP", "DTSW", "DTLW",
                "CFRL", "TKEL", "IMXR"]
 SFC_MAP = {  # BUFR mnemonic -> (column, scale, offset)
@@ -197,14 +200,14 @@ def consolidate(force: bool = False):
         hi = lo + timedelta(days=1)
         contrib = [c for c in cyc if lo - timedelta(hours=84) <= datetime.strptime(c, "%Y%m%d%H") < hi]
         for kind in ("profiles", "surface"):
-            out = OUT / kind / f"valid_date={day:%Y-%m-%d}" / f"{SOURCE}.parquet"
+            out = OUT / kind / f"valid_date={day:%Y-%m-%d}" / f"{STEM}.parquet"
             srcs = [CYC_DIR / f"{c}.{kind}.parquet" for c in contrib]
             srcs = [s for s in srcs if s.exists()]
             if not srcs:
                 continue
             newest = max(s.stat().st_mtime for s in srcs)
             # stamp kept OUTSIDE the partition dirs so the dataset dirs hold only parquet files
-            stamp = OUT / "_consolidate_stamps" / kind / f"{day:%Y-%m-%d}.{SOURCE}.json"
+            stamp = OUT / "_consolidate_stamps" / kind / f"{day:%Y-%m-%d}.{STEM}.json"
             stamp.parent.mkdir(parents=True, exist_ok=True)
             prev = json.loads(stamp.read_text()) if stamp.exists() else None
             if not force and out.exists() and prev == sorted(s.name for s in srcs) and out.stat().st_mtime >= newest:
@@ -244,7 +247,7 @@ def main():
     args = ap.parse_args()
     m = load_map(args.include_spares)
     mh = map_hash(m)
-    manifest = OUT / "decode_manifest_bufkit_aws.csv"
+    manifest = OUT / f"decode_manifest_{STEM}.csv"
     done = {}
     if manifest.exists() and not args.force:
         man = pd.read_csv(manifest, dtype=str)

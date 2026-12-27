@@ -25,3 +25,6 @@ dependencies:
   - tabulate
   - shapely
   - geopandas
+  - pip
+  - pip:
+      - sharplib==1.4.3       # NOAA/SPC SHARPlib (nwsspc.sharp.calc), second derived-parameter engine (D-018)

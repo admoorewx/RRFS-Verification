@@ -1,18 +1,19 @@
-# RRFS sounding verification: master configuration.
-# Every pipeline stage reads this file. Change values here, not in code.
+# Model sounding verification: master configuration (model-independent settings).
+# Every pipeline stage reads this file plus the active model profile (config/models/). Change values there, not in code.
 
 project_root: /mnt/g/rrfs_verif
 data_root: /mnt/g/rrfs_verif/data          # raw + processed data (not in git)
 conda_env: rrfs_verif
 
 period:
-  start: "2026-08-12T00:00:00Z"   # first RRFS cycle in AWS ops bucket is 2026-08-12 20Z (parallel feed); see logbook D-001
+  start: "2026-08-12T00:00:00Z"   # RRFS study: first cycle in the AWS ops bucket is 2026-08-12 20Z (D-001); set per study
   end: null                       # null = "now minus 1 day" at run time (future-proof re-runs)
 
-model_phases:                     # used only for tagging/stratification, see logbook D-002
-  - {name: parallel, start: "2026-08-11", end: "2026-10-13"}
-  - {name: prod,     start: "2026-10-14", end: null}
-breakpoints_to_test: ["2026-10-14T12:00:00Z", "2026-11-03T12:00:00Z"]
+# The model under test: config/models/<model_profile>.yaml holds everything model-specific (archive, file names,
+# cycles, leads, grid, versions/phases, breakpoints, data locations, report text). Override per run with the
+# environment variable VERIF_MODEL (e.g. VERIF_MODEL=hrrr bash scripts/run_pipeline.sh). See config/models/README.md
+# and logbook D-016.
+model_profile: rrfs
 
 stations_file: config/stations.csv
 
@@ -76,15 +77,13 @@ obs:
     sfc_dwpt_jump_c: 10.0         # surface Td vs any value in the lowest 15 m (humidity-sensor launch dropout)
     launch_offset_max_min: 180    # first data row must be within 3 h of the nominal time
 
-model:
-  # lead times (h) for verification. 72 h added per user (operationally important).
-  # 48/72 h only available from 00/06/12/18Z cycles (84 h runs); hourly cycles run to 18 h.
-  leads_grib: [3, 6, 12, 24, 36, 48, 72]   # 1 h dropped: no 3-D output from off-3h cycles (D-012)
-  leads_bufkit: all                     # every lead 0-84 h is cheap from BUFKIT
-  bufkit_cycle_hours: [0, 6, 12, 18]    # only these cycles have bufrsnd on AWS / rrfs on IEM (D-201)
-  aws_bucket: noaa-rrfs-ops-pds
-  aws_url: https://noaa-rrfs-ops-pds.s3.amazonaws.com
-  iem_bufkit_url: https://mtarchive.geol.iastate.edu/{Y}/{m}/{d}/bufkit/{H}/rrfs/rrfs_{sid}.buf
+
+derived_engines:                  # D-018: package(s) computing derived sounding parameters in the pairing step
+  # metpy | sharplib | both (= [metpy, sharplib]) | a list. The first is primary: it fills the plain columns of
+  # derived.parquet and drives the regime classes; with more than one, each engine also gets <engine>_<param>
+  # columns (compared in fig_engines.py). Not part of the pairing fingerprint: adding an engine only computes it.
+  # Both engines use pairs.derived (ML depth, MU search depth, PW top, Td fill) on the same profiles.
+  use: [sharplib, metpy]           # D-023: SHARPlib primary (MetPy MUCAPE=0 failures); MetPy kept for comparison
 
 vertical:
   agl_heights_m: {start: 0, stop: 16000, step: 100}
@@ -94,22 +93,20 @@ errors:
   convention: model_minus_obs
   wind_dir_min_speed_kt: 5
 
-grib:                             # GRIB 4-point extraction (scripts/grib/, decisions D-3xx)
+grib:                             # GRIB 4-point extraction (scripts/grib/, decisions D-3xx); archive, file names,
+                                  # variables, cycles and leads are in the model profile
   valid_hours: [0, 12]
   extra_valid_times_file: config/special_valid_times.csv   # optional; column valid_time (ISO UTC). Written by OBS agent.
   pressure_top_hpa: 100
   pressure_bottom_hpa: 1000
-  prslev_vars: [HGT, TMP, SPFH, UGRD, VGRD]    # Td derived from SPFH (D-302)
   halo_half_width: 20             # grid points each side (41x41 = +/-60 km), 2D and 3D (D-305)
   halo_radii_km: [10, 20, 30, 50]
   workers_pairs: 4                # (cycle, lead) pairs processed concurrently (D-307)
   workers_http: 2                 # concurrent range requests per pair (4x2 = 8 max, D-307)
-  out_dir: data/processed/grib
 
 pairs:                            # pairing + errors stage (scripts/pair/, decisions D-4xx)
-  out_dir: data/processed/pairs
   workers: 4                      # processes for the per-valid-date units (derived params are CPU heavy)
-  obs_max_interp_gap_m: {thermo: 500, wind: 1000}   # never interpolate obs across a native gap wider than this (D-403)
+  obs_max_interp_gap_m: {thermo: 500, wind: 1000, low_res: 1500}   # never interpolate obs across a native gap wider than this (D-403); low_res: limit for mandatory/significant-level soundings, as in obs QC (D-108, D-512)
   time_matched_bufkit: true       # also write source=bufkit_aws_tm (BUFKIT blended in time to the balloon's level time, D-405)
   drop_nan_error_rows: true       # long tables keep only rows with a finite error (D-407)
   derived:
@@ -124,7 +121,7 @@ pairs:                            # pairing + errors stage (scripts/pair/, decis
     prate_mmhr: 5.0               # ~= 35 dBZ via Z=200R^1.6 (5.6 mm/h); halo prate_max_{r}km
     prate_radii_km: [10, 20]
     primary: {refc_radius_km: 20, prate_radius_km: 10}   # model_conv = refc_max_20km>=35 OR prate_max_10km>=5
-    bufkit_tp01_mm: 5.0           # BUFKIT point 1-h precip (c01m is always 0 in RRFS: no convective scheme)
+    bufkit_tp01_mm: 5.0           # BUFKIT point 1-h precip (used because RRFS c01m is always 0: no convective scheme)
     bufkit_min_omega_pas: -10.0   # strongest column ascent (p>=200 hPa) <= -10 Pa/s (~1.5 m/s at 500 hPa)
   regimes:                        # classification of the OBSERVED sounding only (D-006, D-411)
     preconv_mlcape: 500           # Laflin (2013)

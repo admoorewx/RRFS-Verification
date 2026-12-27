@@ -27,9 +27,15 @@ No state needs to be kept, and adding data or changing a threshold is just a re-
 | 3 | `tables_counts.py` | `tables/obs_counts_*.csv`, `obs_qc_flags.csv`, `obs_drift.csv`, `pair_counts_by_lead_source.csv`, `regime_counts.csv`, inventory copies |
 | 4 | `fig_profiles.py` | `figures/profiles/` (bias / MAE / RMSE / n by lead; overview; f000 analysis fit), `figures/strata/`, `figures/lead_dependence_*.png` |
 | 5 | `fig_maps.py` | `figures/maps/map_bias_<source>-<point>_<var>.png` (layers × leads 12/24/48/72), `map_stations_sample_size.png` |
+| 5b | `fig_maps_derived.py` | `figures/maps/map_derived_<group>_<source>-<point>_<subset>.png` (CAPE, CIN, shear/SRH, lapse rates/PW/LCL/freezing level × leads 12/24/48/72; one colour scale per parameter; CAPE and CIN also for convective environments, RAOB or forecast MUCAPE ≥ 500; D-017), `tables/station_derived_stats.csv` |
+| 5c | `fig_launch_hour.py` | `figures/hour/hour_<bias\|mae>_<all\|augoct>_grib-interp.png` (00Z vs 12Z vs 18Z by lead, layer and variable; Aug–Oct = when 18Z was routine, D-010), `tables/launch_hour_stats.csv`, `launch_hour_timing_check.csv` (BUFKIT nearest vs time-matched, 0.1–1 km; D-019) |
+| 5d | `fig_surface.py` | Screen-level verification, separate from the soundings (D-022): `figures/surface/surface_bias_vs_lead.png`, `surface_by_hour.png`, `surface_vs_aloft_<grib\|bufkit>.png` (screen level vs 100–1000 m on the same soundings), `surface_map_<source>-<point>.png`; `tables/surface_stats.csv`, `surface_vs_aloft.csv`, `surface_station_stats.csv`. Truth = RAOB surface ob |
 | 6 | `fig_five.py` | `figures/five/` (MAE by point, paired nearest-vs-X differences by convective flag, spread vs error, best corner, BUFKIT vs GRIB); `tables/five_*.csv`, `bufkit_vs_grib_summary.csv` |
 | 7 | `fig_derived.py` | `figures/derived/` (Laflin-style scatter, bias vs lead), `tables/derived_stats.csv` |
-| 8 | `build_report.py` | `reports/RRFS_verification_report.md`, rendered from `templates/report.md.j2` |
+| 7b | `fig_engines.py` | MetPy vs SHARPlib (D-018): `figures/derived/engine_scatter.png`, `engine_blandaltman.png`, `engine_bias_<all\|conv>.png`; `tables/engine_comparison.csv`, `engine_bias.csv`. Skipped unless pairing ran with `derived_engines.use: both` |
+| 8 | `fig_regime_bins.py` | `figures/regime/regime_<analysis>_<source>-<point>.png` (bias binned on the observed and on the forecast value of surface T, 0.1-1 km w, 5-10 km wind, MLCAPE, 0.1-2 km mean RH; D-015, D-024), `tables/regime_bin_stats.csv`, `work/regime_soundings.parquet` |
+| 8b | `fig_worst_soundings.py` | `figures/worst/<var>/rankNN_<ICAO>_<time>.png` (skew-T, hodograph and error profile with every GRIB lead; D-020), `tables/worst_soundings.csv`, `work/worst_rank.parquet` (re-ranked when the pairs change; `--rerank`, `--top`) |
+| 9 | `build_report.py` | `reports/RRFS_verification_report.md`, rendered from `templates/report.md.j2` |
 
 `an_common.py` holds the shared universe (variables, levels, layers, leads), the chart style and the two statistical
 engines.
@@ -53,7 +59,7 @@ engines.
 import pandas as pd
 st = pd.read_parquet("data/processed/analysis/stats_base.parquet")      # one row per source/point/lead/level/var
 ls = pd.read_parquet("data/processed/analysis/layer_stats.parquet")     # per-sounding layer means by stratum
-st.query("source=='grib3km' and point=='interp' and lead_h==72 and vtype=='agl' and variable=='dwpt_c'")
+st.query("source=='grib' and point=='interp' and lead_h==72 and vtype=='agl' and variable=='dwpt_c'")
 ```
 Columns: `n, bias, mae, rmse, sd, p_wilcoxon, ci_lo, ci_hi, se_boot, n_days, n_eff, sig_wilcoxon, sig_boot`
 (+ `sig_both` in the dense families).

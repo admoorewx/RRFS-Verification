@@ -20,9 +20,10 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common.config import load_config, project_path  # noqa: E402
-from common import rrfs_aws as ra  # noqa: E402
-from common.rrfs_grid import Grid  # noqa: E402
+from common.config import load_config, mpath, project_path  # noqa: E402
+from common import grib_http as ra  # noqa: E402
+from common import model as M  # noqa: E402
+from common.lcc_grid import Grid  # noqa: E402
 
 
 def main():
@@ -46,7 +47,7 @@ def main():
 
     # ---- A + B: full-message decode
     import eccodes
-    url = f"{cfg['model']['aws_url']}/{ra.rrfs_key(init, a.lead, 'prslev')}"
+    url = M.grib_url(cfg["model"], init, a.lead, "plev")
     msgs, _ = ra.get_index(url)
     levels = near.pres_hpa.values
     want = [m for m in msgs if m.var in ("TMP", "DPT", "SPFH", "UGRD", "VGRD", "HGT")
@@ -82,9 +83,9 @@ def main():
           (cmp_full.Td_derived_minus_UPP_DPT[~ag].mean(), cmp_full.Td_derived_minus_UPP_DPT[~ag].abs().max()))
 
     # ---- C: BUFKIT
-    bdir = project_path("data/processed/bufkit/cycles")
+    bdir = mpath("bufkit_cycles_dir")
     bk = None
-    for f in sorted(bdir.glob(f"*/{a.init}.profiles.parquet")):
+    for f in sorted(bdir.glob(f"{a.init}.profiles.parquet")):
         b = pd.read_parquet(f)
         b = b[(b.icao == a.icao) & (b.lead_h == a.lead)]
         if len(b):
@@ -108,7 +109,7 @@ def main():
     else:
         print("C: no BUFKIT data for this case")
 
-    odir = project_path("outputs/grib")
+    odir = mpath("outputs_dir") / "grib"
     odir.mkdir(parents=True, exist_ok=True)
     res = cmp_full if cmp_bk is None else cmp_full.merge(cmp_bk, on="pres_hpa")
     res.to_csv(odir / f"validate_{a.icao}_{tag}.csv", index=False, float_format="%.4f")
@@ -156,7 +157,7 @@ def main():
             x.spines[sp].set_visible(False)
         x.legend(frameon=False, fontsize=8, labelcolor=ink)
     ax[0].set_ylabel("pressure (hPa)")
-    fig.suptitle(f"{a.icao}  RRFS init {init:%Y-%m-%d %HZ} f{a.lead:03d}: GRIB nearest grid point vs "
+    fig.suptitle(f"{a.icao}  {cfg['model']['name']} init {init:%Y-%m-%d %HZ} f{a.lead:03d}: GRIB nearest grid point vs "
                  f"BUFKIT and UPP DPT (above-ground levels)", color=ink)
     fig.tight_layout()
     fig.savefig(odir / f"validate_{a.icao}_{tag}.png", dpi=130)

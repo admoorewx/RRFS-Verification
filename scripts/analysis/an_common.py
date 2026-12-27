@@ -20,7 +20,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from scripts.common import model as M  # noqa: E402
 from scripts.common.config import load_config, project_path  # noqa: E402
+
+_CFG = load_config()
+MODEL = _CFG["model"]            # the active model profile (config/models/<id>.yaml, D-016)
+MODEL_NAME = MODEL["name"]
 
 ANALYSIS_VERSION = "1.0"
 
@@ -29,11 +34,12 @@ def paths(pairs_dir=None, out_dir=None, work_dir=None, report_dir=None, obs_dir=
     cfg = load_config()
     p = {
         "pairs": Path(pairs_dir) if pairs_dir else project_path(cfg["pairs"]["out_dir"]),
-        "out": Path(out_dir) if out_dir else project_path("outputs/analysis"),
-        "work": Path(work_dir) if work_dir else project_path("data/processed/analysis"),
-        "report": Path(report_dir) if report_dir else project_path("reports"),
+        "out": Path(out_dir) if out_dir else project_path(cfg["paths"]["outputs_dir"]) / "analysis",
+        "work": Path(work_dir) if work_dir else project_path(cfg["paths"]["analysis_work_dir"]),
+        "report": Path(report_dir) if report_dir else project_path(cfg["paths"]["report_file"]).parent,
         "obs": Path(obs_dir) if obs_dir else project_path(cfg["obs"]["processed_dir"]),
     }
+    p["report_file"] = p["report"] / Path(cfg["paths"]["report_file"]).name
     p["fig"] = p["out"] / "figures"
     p["tab"] = p["out"] / "tables"
     for k in ("out", "work", "report", "fig", "tab"):
@@ -76,8 +82,12 @@ PLEV_LUT = np.full(1101, -1, np.int32)
 PLEV_LUT[PLEV_LEVELS] = np.arange(len(PLEV_LEVELS))
 
 # layers for the per-sounding layer table, maps and summary tables (D-505)
+# Sounding analysis starts at 100 m AGL (D-022): the screen level (model 2 m / 10 m, RAOB surface ob) is verified
+# separately in the surface analysis (fig_surface.py), and the pairing no longer writes model errors below the lowest
+# native model level. The first layer is therefore 100-1000 m.
+SOUNDING_MIN_AGL_M = 100
 LAYERS = [  # name, vtype, lo, hi (AGL m, inclusive lo for the first layer) or plev hPa
-    ("0-1km", "agl", 0, 1000), ("1-3km", "agl", 1000, 3000), ("3-6km", "agl", 3000, 6000),
+    ("0.1-1km", "agl", SOUNDING_MIN_AGL_M, 1000), ("1-3km", "agl", 1000, 3000), ("3-6km", "agl", 3000, 6000),
     ("6-10km", "agl", 6000, 10000), ("10-16km", "agl", 10000, 16000),
     ("925hPa", "plev", 925, 925), ("850hPa", "plev", 850, 850), ("700hPa", "plev", 700, 700),
     ("500hPa", "plev", 500, 500), ("300hPa", "plev", 300, 300), ("250hPa", "plev", 250, 250),
@@ -85,14 +95,18 @@ LAYERS = [  # name, vtype, lo, hi (AGL m, inclusive lo for the first layer) or p
 LAYER_NAMES = [x[0] for x in LAYERS]
 LAYER_MIN_FRAC = 0.5      # a sounding's AGL layer mean needs >= half of the layer's 100-m levels
 
-GRIB_LEADS = [3, 6, 12, 24, 36, 48, 72]  # D-012
-FEATURED_LEADS = [12, 24, 48, 72]
-BUFKIT_LEADS_MAX = 84
+GRIB_LEADS = [int(x) for x in MODEL["grib"]["leads"]]          # profile grib.leads (RRFS: D-012)
+FEATURED_LEADS = [L for L in (12, 24, 48, 72) if L in GRIB_LEADS]
+BUFKIT_ON = bool(MODEL.get("bufkit", {}).get("enabled", False))
+BUFKIT_LEADS_MAX = int(MODEL["bufkit"]["max_lead_h"]) if BUFKIT_ON else 0
+PHASE_NAMES = [p["name"] for p in _CFG.get("model_phases", [])]   # profile phases, in time order
 GRIB_POINTS = ["near1", "near2", "near3", "near4", "interp", "best4", "spread4"]
 POINT_LABEL = {"near1": "Nearest corner", "near2": "2nd-nearest corner", "near3": "3rd-nearest corner",
                "near4": "Farthest corner", "interp": "Bilinear interp", "best4": "Best-of-4 (oracle)",
                "spread4": "4-corner spread", "nearest": "BUFKIT point"}
-SOURCE_LABEL = {"grib3km": "GRIB 3 km", "bufkit_aws": "BUFKIT", "bufkit_aws_tm": "BUFKIT (time-matched)"}
+SOURCE_LABEL = {M.GRIB: MODEL["grib"].get("label", "GRIB"),
+                M.BUFKIT: MODEL.get("bufkit", {}).get("label", "BUFKIT"),
+                M.BUFKIT_TM: MODEL.get("bufkit", {}).get("label", "BUFKIT") + " (time-matched)"}
 
 # ----------------------------------------------------------------------------- styling (dataviz skill)
 # categorical slots in fixed order (reference palette, validated adjacent-pair CVD-safe)
@@ -126,10 +140,26 @@ def setup_mpl():
 
 def diverging_cmap(n=None):
     from matplotlib.colors import LinearSegmentedColormap
-    return LinearSegmentedColormap.from_list("rrfs_div", DIVERGING, N=n or 256)
+    return LinearSegmentedColormap.from_list("verif_div", DIVERGING, N=n or 256)
 
 
 PRELIM_STAMP = "PRELIMINARY - partial data"
+
+# Convective-environment subsets of the derived-parameter statistics (D-014): (CAPE parameter, selected on).
+# Threshold = config pairs.regimes.preconv_mlcape (500 J/kg, Laflin 2013 / D-411) for both MLCAPE and MUCAPE.
+CAPE_SUBSET_DEFS = [("mlcape", "obs"), ("mlcape", "fcst"), ("mucape", "obs"), ("mucape", "fcst"),
+                    ("mlcape", "any"), ("mucape", "any")]
+_CAPE_WHO = {"obs": "observed", "fcst": "forecast", "any": "observed or forecast"}
+
+
+def cape_thr(cfg):
+    return float(cfg["pairs"]["regimes"].get("preconv_mlcape", 500.0))
+
+
+def cape_subsets(thr):
+    """[(key, label, who)] for the convective-environment subsets at threshold thr (J/kg); first = obs MLCAPE."""
+    return [(f"{who}_{p}_ge{thr:g}", f"{_CAPE_WHO[who]} {p[:2].upper()}CAPE ≥ {thr:g} J/kg", who)
+            for p, who in CAPE_SUBSET_DEFS]
 MIN_DAYS_CI = 10    # fewer independent days -> no bootstrap CI / no "significant" (D-501)
 
 
@@ -142,7 +172,7 @@ def titles(fig, title, subtitle=None):
 
 def stamp(fig, meta, y=-0.01):
     """Footer on every figure: data window + preliminary flag (so a figure never travels without it)."""
-    txt = f"RRFS sounding verification | data {meta.get('first_date','?')} to {meta.get('last_date','?')}"
+    txt = f"{MODEL_NAME} sounding verification | data {meta.get('first_date','?')} to {meta.get('last_date','?')}"
     if meta.get("preliminary", True):
         txt += f" | {PRELIM_STAMP}"
     fig.text(0.995, y, txt, ha="right", va="top", fontsize=6.5, color=TEXT2)
@@ -235,10 +265,10 @@ def fmt(x, nd=2):
 
 
 def parse_args_common(ap):
-    """Directory overrides shared by every analysis script (defaults come from config.yaml)."""
+    """Directory overrides shared by every analysis script (defaults come from the model profile)."""
     ap.add_argument("--pairs-dir", default=None, help="pairs dir (default: config pairs.out_dir)")
-    ap.add_argument("--out-dir", default=None, help="figures/tables dir (default: outputs/analysis)")
-    ap.add_argument("--work-dir", default=None, help="intermediate sums (default: data/processed/analysis)")
-    ap.add_argument("--report-dir", default=None, help="report dir (default: reports)")
+    ap.add_argument("--out-dir", default=None, help="figures/tables dir (default: <profile outputs_dir>/analysis)")
+    ap.add_argument("--work-dir", default=None, help="intermediate sums (default: profile analysis_work_dir)")
+    ap.add_argument("--report-dir", default=None, help="report dir (default: folder of profile report_file)")
     ap.add_argument("--obs-dir", default=None, help="obs processed dir, for sample-size tables")
     return ap

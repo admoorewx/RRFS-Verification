@@ -1,4 +1,4 @@
-"""RRFS 3-km CONUS Lambert-conformal grid geometry, station lookup, wind rotation,
+"""Lambert-conformal model grid geometry (GRIB2 template 3.30; e.g. the RRFS/HRRR 3-km CONUS grid), station lookup, wind rotation,
 and thermodynamic helpers shared by the GRIB pipeline.
 
 Grid parameters are read from the GRIB2 section 3 keys (see build_grid_from_message);

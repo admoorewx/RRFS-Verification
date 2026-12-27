@@ -1,7 +1,7 @@
 #!/usr/bin/env python
-"""Step 1: RRFS 3-km CONUS grid geometry and station -> 4-surrounding-gridpoint lookup.
+"""Step 1: model grid geometry and station -> 4-surrounding-gridpoint lookup.
 
-Reads the grid definition and the model terrain (HGT:surface) from one 2dfld file on AWS
+Reads the grid definition and the model terrain (HGT:surface) from one 2-D (sfc) file in the model archive
 (byte-range fetch of one message only), checks the pyproj projection against ecCodes'
 own lat/lon, checks the wind-rotation formula numerically, and writes
 
@@ -27,8 +27,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common.config import load_config, project_path  # noqa: E402
-from common import rrfs_aws as ra  # noqa: E402
-from common.rrfs_grid import Grid, grid_params_from_gid, station_lookup  # noqa: E402
+from common import grib_http as ra  # noqa: E402
+from common import model as M  # noqa: E402
+from common.lcc_grid import Grid, grid_params_from_gid, station_lookup  # noqa: E402
 
 DEV_STATIONS = pd.DataFrame([
     dict(icao="OUN", wmo=72357, name="Norman OK", lat=35.1811, lon=-97.4378, elev_m=357),
@@ -69,10 +70,11 @@ def main():
 
     import eccodes
     init = datetime.strptime(args.ref_cycle, "%Y%m%d%H")
-    url = f"{cfg['model']['aws_url']}/{ra.rrfs_key(init, 0, '2dfld')}"
+    url = M.grib_url(cfg["model"], init, 0, "sfc")
     msgs, how = ra.get_index(url)
-    hgt = [m for m in msgs if m.var == "HGT" and m.level == "surface"][0]
-    u10 = [m for m in msgs if m.var == "UGRD" and m.level == "10 m above ground"][0]
+    sf = cfg["model"]["grib"]["sfc_fields"]          # [var, level, kind] per field
+    hgt = [m for m in msgs if m.var == sf["zsfc"][0] and m.level == sf["zsfc"][1]][0]
+    u10 = [m for m in msgs if m.var == sf["u10"][0] and m.level == sf["u10"][1]][0]
     data = ra.fetch_messages(url, [hgt, u10])
 
     gid = eccodes.codes_new_from_message(data[hgt.num])
@@ -86,6 +88,9 @@ def main():
     p_u10 = grid_params_from_gid(gid)
     eccodes.codes_release(gid)
 
+    bad = M.grid_mismatches(cfg["model"], p)
+    if bad:
+        raise SystemExit(f"GRIB grid does not match the profile's grid block: {bad}")
     grid = Grid(p)
     # --- projection check: pyproj lat/lon at every 50th point vs ecCodes
     jj, ii = np.mgrid[0:p["Nj"]:50, 0:p["Ni"]:50]

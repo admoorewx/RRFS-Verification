@@ -2,10 +2,10 @@
 
 No regions are defined (user decision D-005): every statistic is per station.
 
-  maps/map_bias_<source>-<point>_<var>.png   rows = layers (0-1 km AGL, 850, 700, 500, 250 hPa), cols = leads
+  maps/map_bias_<source>-<point>_<var>.png   rows = layers (0.1-1 km AGL, 850, 700, 500, 250 hPa), cols = leads
                                              12/24/48/72 h. Colour = bias (diverging, centred on 0), symbol area ~ n,
                                              black ring = Wilcoxon p < 0.05; stations with n < MIN_N_MAP drawn as
-                                             small hollow grey circles (insufficient sample).
+                                             grey "x" markers (insufficient sample).
   maps/map_stations_sample_size.png          QC-pass RAOB count and share of 18Z launches per station.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from an_common import (FEATURED_LEADS, POINT_LABEL, SOURCE_LABEL, TEXT2, VAR_LAB
                        parse_args_common, paths, project_path, setup_mpl, stamp)
 
 MIN_N_MAP = 20          # D-503
-MAP_LAYERS = ["0-1km", "850hPa", "700hPa", "500hPa", "250hPa"]
+MAP_LAYERS = ["0.1-1km", "850hPa", "700hPa", "500hPa", "250hPa"]
 MAP_VARS = ["temp_c", "dwpt_c", "mixr_gkg", "wspd_ms"]
 plt = setup_mpl()
 
@@ -62,7 +62,7 @@ def bias_map(stn, stations, source, point, var, meta, outdir):
             basemap(ax)
             d = d0[(d0.layer_name == lay) & (d0.lead_h == L)]
             small, ok = d[d.n < MIN_N_MAP], d[d.n >= MIN_N_MAP]
-            ax.scatter(small.lon, small.lat, s=8, facecolors="none", edgecolors="#aaaaaa", lw=0.6, transform=PC)
+            ax.scatter(small.lon, small.lat, marker="x", s=22, c="#888888", lw=1.0, transform=PC, zorder=4)
             sig = ok.p_wilcoxon < 0.05
             sc = ax.scatter(ok.lon, ok.lat, c=ok.bias, s=size_of(ok.n, nref), cmap=cmap, vmin=-vmax, vmax=vmax,
                             edgecolors=np.where(sig, "#191919", "#ffffff"), linewidths=np.where(sig, 0.9, 0.4),
@@ -81,7 +81,7 @@ def bias_map(stn, stations, source, point, var, meta, outdir):
     fig.text(0.01, 0.975, f"{name} bias by station: {SOURCE_LABEL.get(source, source)} "
              f"{POINT_LABEL.get(point, point)} (QC-pass RAOBs)", fontsize=12, fontweight="bold", va="bottom")
     fig.text(0.01, 0.955, f"Symbol area ~ n soundings (max {int(nref)}); black ring: Wilcoxon p<0.05 "
-             f"(per-sounding layer means); hollow grey: n<{MIN_N_MAP}.", fontsize=8, color=TEXT2, va="bottom")
+             f"(per-sounding layer means); grey \u00d7: n<{MIN_N_MAP} (bias not shown).", fontsize=8, color=TEXT2, va="bottom")
     stamp(fig, meta, y=0.0)
     out = outdir / f"map_bias_{source}-{point}_{var}.png"
     fig.savefig(out); plt.close(fig)
@@ -116,7 +116,7 @@ def main():
     global MIN_N_MAP
     ap = argparse.ArgumentParser(description=__doc__)
     parse_args_common(ap)
-    ap.add_argument("--min-n-map", type=int, default=MIN_N_MAP, help="hollow marker below this n (D-503)")
+    ap.add_argument("--min-n-map", type=int, default=MIN_N_MAP, help="grey x marker below this n (D-503)")
     a = ap.parse_args()
     MIN_N_MAP = a.min_n_map
     cfg, P = paths(a.pairs_dir, a.out_dir, a.work_dir, a.report_dir, a.obs_dir)
@@ -125,7 +125,7 @@ def main():
     stations = pd.read_csv(project_path(cfg["stations_file"]))
     stn = pd.read_parquet(P["work"] / "station_layer_stats.parquet")
     made = []
-    for source, point in [("grib3km", "interp"), ("grib3km", "near1"), ("bufkit_aws", "nearest")]:
+    for source, point in [("grib", "interp"), ("grib", "near1"), ("bufkit", "nearest")]:
         for v in MAP_VARS:
             made.append(bias_map(stn, stations, source, point, v, meta, od))
     cp = P["tab"] / "obs_counts_by_station.csv"

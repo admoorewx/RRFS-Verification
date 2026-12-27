@@ -45,7 +45,7 @@ def add_layer(df):
 
 
 def mae_fig(st, vtype, lead, meta, od):
-    d0 = st[(st.source == "grib3km") & (st.vtype == vtype) & (st.lead_h == lead)]
+    d0 = st[(st.source == "grib") & (st.vtype == vtype) & (st.lead_h == lead)]
     if d0.empty:
         return None
     fig, axs = plt.subplots(1, len(FIVE_VARS), figsize=(2.4 * len(FIVE_VARS) + 1, 4.4), sharey=True)
@@ -90,7 +90,7 @@ def pairdiff_fig(pdf, vtype, lead, meta, od):
     fig.tight_layout()
     titles(fig, f"Paired difference |e_nearest| − |e_X|, GRIB {lead} h  (> 0: nearest corner is worse than X)",
            "Band: 95% day-block CI; filled dot: Wilcoxon p<0.05 and CI excludes 0; open: Wilcoxon only. "
-           "Convective flag: REFC>=35 dBZ within 20 km or PRATE>=5 mm/h within 10 km (D-410).")
+           "Convective flag: REFC>=35 dBZ within 20 km or PRATE>=5 mm/h within 10 km.")
     stamp(fig, meta, y=-0.04)
     out = od / f"five_pairdiff_{vtype}_L{lead:02d}.png"; fig.savefig(out); plt.close(fig)
     return out
@@ -186,7 +186,7 @@ def bkgrib_fig(bk, lead, meta, od):
     h, l = axs[0, 0].get_legend_handles_labels()
     fig.legend(h, l, loc="lower center", ncol=3, fontsize=8, bbox_to_anchor=(0.5, -0.03))
     nmax = int(d0.n.max())
-    fig.suptitle(f"BUFKIT point (native column, median ~2 km away, 'poor' sites excluded; D-203/D-309/D-011) vs GRIB, {lead} h, identical "
+    fig.suptitle(f"BUFKIT point (native column, median ~2 km away, 'poor' sites excluded) vs GRIB, {lead} h, identical "
                  f"samples (max n {nmax})", x=0.01, ha="left")
     stamp(fig, meta, y=-0.06)
     out = od / f"bufkit_vs_grib_L{lead:02d}.png"; fig.savefig(out); plt.close(fig)
@@ -214,7 +214,7 @@ def main():
     for L in FEATURED_LEADS:
         made.append(bkgrib_fig(bk, L, meta, od))
     # ---- tables
-    g = add_layer(st[(st.source == "grib3km") & st.point.isin(["near1", "near2", "near3", "near4", "interp", "best4"])])
+    g = add_layer(st[(st.source == "grib") & st.point.isin(["near1", "near2", "near3", "near4", "interp", "best4"])])
     g = g.dropna(subset=["layer"])
     g["w_mae"] = g.mae * g.n; g["w_bias"] = g.bias * g.n; g["w_mse"] = g.rmse ** 2 * g.n
     t = g.groupby(["lead_h", "variable", "layer", "point"], observed=True)[["n", "w_mae", "w_bias", "w_mse"]].sum()

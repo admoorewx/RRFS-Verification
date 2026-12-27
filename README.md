@@ -27,8 +27,10 @@ Quantify RRFS forecast bias (and MAE/RMSE) in:
 - environmental regime, classified from the observed sounding: preconvective, dry post-frontal,
   stable/inversion, and other
 - lead time: 1, 3, 6, 12, 24, 36, 48 and 72 h. 72 h is emphasised as operationally important.
-- derived sounding parameters: SB/ML/MU CAPE and CIN, LCL, lapse rates, precipitable water,
+- derived sounding parameters: ML/MU CAPE and CIN, LCL, lapse rates, precipitable water,
   bulk shear, SRH and freezing level
+- the screen level (model 2 m T/Td and 10 m wind), verified separately from the soundings against the RAOB
+  surface ob, so near-surface model problems and errors aloft can be told apart (D-022)
 
 ## Methodology
 
@@ -103,13 +105,16 @@ Raw and processed data are kept locally (about 0.1 TB) and are **not** stored in
 
 ```
 config/
-  config.yaml            all settings (period, leads, QC thresholds, regimes, paths)
-  stations.csv           RAOB sites (WMO/ICAO, location, elevation)
-  bufkit_station_map.csv RAOB -> BUFR point mapping
+  config.yaml            model-independent settings (period, QC thresholds, vertical grids, regimes)
+  models/<id>.yaml       one profile per model: archive, file names, cycles, leads, grid, phases, paths,
+                         report text (models/README.md: how to add a model)
+  stations.csv           RAOB sites (WMO/ICAO, location, elevation), shared by every model
+  bufkit_station_map.csv RAOB -> RRFS BUFR point mapping (other models: models/<id>/)
   special_valid_times.csv extra (06/18Z) valid times for GRIB extraction
 environment.yml          conda environment (rrfs_verif)
 scripts/
-  common/    shared helpers: config, UWyo client, AWS/GRIB access, grid, BUFR decoder, thermo, vertical interpolation
+  common/    shared helpers: config + model profile, UWyo client, GRIB byte-range access, grid, BUFR decoder,
+             thermo, vertical interpolation
   obs/       station list, UWyo fetch, parse, QC flags, counts
   bufkit/    AWS BUFR sounding archive + decode, IEM validation
   grib/      grid lookup, 4-point + interpolated + halo extraction, validation
@@ -128,10 +133,16 @@ conda activate rrfs_verif
 bash scripts/run_pipeline.sh                 # fetch new data and update everything
 bash scripts/run_pipeline.sh --refresh-stations   # also rebuild the station lists
 bash scripts/run_pipeline.sh --final         # drop the PRELIMINARY label on the report
+bash scripts/run_pipeline.sh --model hrrr    # another model: needs config/models/hrrr.yaml
 ```
 
+The pipeline is model-agnostic. Everything specific to the model under test is in its profile,
+`config/models/<id>.yaml` (`config.yaml` `model_profile` is the default; `--model` or the environment
+variable `VERIF_MODEL` overrides it). Each model gets its own data, output and report folders, while
+the observed soundings are shared. See `config/models/README.md`.
+
 Every stage is idempotent and incremental. Manifests record completed work, so re-running later
-only adds new soundings and model cycles. The AWS RRFS bucket may keep only a rolling window of
+only adds new soundings and model cycles. Model archives (e.g. the AWS RRFS bucket) may keep only a rolling window of
 data, so the processed model data should be backed up locally.
 
 ## Known limitations

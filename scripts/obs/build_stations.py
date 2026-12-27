@@ -7,8 +7,10 @@ Steps
  2. For each candidate: fetch the UWyo INVENTORY for every year in the analysis period and count
     launches inside the period (all hours).
  3. Fetch the most recent launch CSV to take the launch-site lat/lon/elev from the first data row.
- 4. Keep only sites inside the lower-48 + RRFS 3-km CONUS grid (checked with the HRRR-like
-    Lambert grid, see logbook D-101). verified = >=1 launch in the period with a parsable CSV.
+ 4. Keep only sites inside the lower-48 box (CONUS_BOX; D-101). The list is shared by every model, so it does
+    not depend on a model grid: each model's own station lookups drop sites outside its domain
+    (grib/build_grid_lookup.py in_domain; bufkit station map 'poor' > 30 km; D-016).
+    verified = >=1 launch in the period with a parsable CSV.
 
 Re-run any time: python scripts/obs/build_stations.py [--workers 3]
 Writes config/stations.csv and touches config/stations.READY. Detailed per-site inventory counts go to
@@ -27,7 +29,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.common.config import load_config, period, project_path  # noqa: E402
 from scripts.common.uwyo import UWyoClient, is_csv_sounding, load_inventory  # noqa: E402
 from datetime import timedelta  # noqa: E402
-from scripts.common.conus_domain import in_rrfs_conus  # noqa: E402
 
 SEED = Path(__file__).with_name("station_seed.csv")
 CONUS_BOX = (24.0, 50.0, -125.5, -66.5)  # lat_min, lat_max, lon_min, lon_max
@@ -156,8 +157,8 @@ def main():
             if lat is None:
                 print(f"skip {r['wmo']}: no coordinates and no data", flush=True)
                 continue
-            if not in_rrfs_conus(lat, lon):
-                print(f"skip {r['wmo']}: outside RRFS CONUS grid", flush=True)
+            if not (CONUS_BOX[0] <= lat <= CONUS_BOX[1] and CONUS_BOX[2] <= lon <= CONUS_BOX[3]):
+                print(f"skip {r['wmo']}: outside the CONUS box", flush=True)
                 continue
             verified = r["n_period"] > 0 and r["lat"] is not None
             if r["error"]:

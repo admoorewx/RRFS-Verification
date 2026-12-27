@@ -1,6 +1,6 @@
 """Stage 4b: turn the reduced sums (reduce_pairs.py) into tidy statistics tables.
 
-Outputs (work dir = data/processed/analysis, CSV copies of the small ones in outputs/analysis/tables):
+Outputs (work dir = profile analysis_work_dir, CSV copies of the small ones in <outputs_dir>/analysis/tables):
   stats_<family>.parquet  one row per cell with n, bias, MAE, RMSE, SD, Wilcoxon p (D-502), day-block bootstrap
                           95% CI of the bias + its SE, effective sample size n_eff = SD^2 / SE^2 (D-501), n_days
   layer_stats.parquet     per-sounding layer means -> same statistics by stratum (exact Wilcoxon, D-505)
@@ -16,7 +16,7 @@ import pandas as pd
 import scipy.sparse as sp
 from scipy import stats
 
-from an_common import (MIN_DAYS_CI, GRIB_LEADS, LAYER_NAMES, NVL, VL, day_block_bootstrap, day_weights, load_json,
+from an_common import (MIN_DAYS_CI, PHASE_NAMES, GRIB_LEADS, LAYER_NAMES, NVL, VL, day_block_bootstrap, day_weights, load_json,
                        parse_args_common, paths, save_json, wilcoxon_from_hist)
 
 B = 1000
@@ -286,7 +286,7 @@ def layer_analyses(work, P, meta, pairs_dir):
             if s == "segment":
                 g["value"] = "S" + (g.value.astype(int) + 1).astype(str)
             if s == "phase":
-                g["value"] = np.where(g.value.astype(int) == 1, "prod", "parallel")
+                g["value"] = np.array(PHASE_NAMES, dtype=object)[g.value.astype(int).to_numpy()]
             if s == "conv":
                 g["value"] = np.where(g.value.astype(bool), "on", "off")
             parts.append(g)
@@ -297,7 +297,7 @@ def layer_analyses(work, P, meta, pairs_dir):
         parts.append(group_stats(df[~df.qc_pass], base, W, day0).assign(stratum="qc", value="fail"))
         all_strat.append(pd.concat(parts, ignore_index=True))
         # stations (maps): main points only
-        sel = q[((q.source == "grib3km") & q.point.isin(["interp", "near1"])) | (q.source == "bufkit_aws")]
+        sel = q[((q.source == "grib") & q.point.isin(["interp", "near1"])) | (q.source == "bufkit")]
         all_stn.append(group_stats(sel, ["wmo"] + base, W, day0))
         # breakpoints: full-sample and +-21-day window (init-time segments)
         for bi, bp in enumerate(bps):
